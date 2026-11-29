@@ -202,6 +202,10 @@ class DashboardPreferencesRequest(BaseModel):
     pr_targets: dict[str, float]
 
 
+class CustomSessionTypesRequest(BaseModel):
+    custom_session_types: List[str] = Field(default_factory=list)
+
+
 # ── Uzman Sistemi Modelleri ──
 class ExpertPreferencesRequest(BaseModel):
     primary_goal: str

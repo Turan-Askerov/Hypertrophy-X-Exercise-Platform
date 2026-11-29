@@ -10,13 +10,14 @@ from core.database import get_db
 from core.email import mask_email, send_security_code_email
 from core.security import _resolve_current_user, _verify_password
 from models.schemas import (
+    CustomSessionTypesRequest,
     DeleteAccountRequest,
     EmailConfirmRequest,
     EmailUpdateRequest,
     RequestDeleteAccountRequest,
     UserProfile,
 )
-from services.user_service import update_user_profile
+from services.user_service import update_custom_session_types, update_user_profile
 from services.verification_service import (
     create_security_verification,
     verify_security_code,
@@ -66,6 +67,28 @@ def save_user(
     except Exception as exc:
         logger.exception(f"save_user error for user_id={current_user['id']}: {exc}")
         raise HTTPException(status_code=500, detail="Profil güncellenirken hata oluştu")
+
+
+@router.put("/session-types")
+def save_custom_session_types(
+    data: CustomSessionTypesRequest = Body(...),
+    current_user: dict = Depends(_resolve_current_user),
+):
+    """Kullanıcının özel seans türlerini dashboard_preferences içinde kalıcı olarak günceller."""
+    try:
+        result = update_custom_session_types(current_user["id"], data.custom_session_types)
+        if not result:
+            raise HTTPException(status_code=404, detail="Kullanıcı bulunamadı")
+        return result
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception(
+            f"save_custom_session_types error for user_id={current_user['id']}: {exc}"
+        )
+        raise HTTPException(
+            status_code=500, detail="Özel seans türleri güncellenirken hata oluştu"
+        )
 
 
 @router.post("/email/request-update")

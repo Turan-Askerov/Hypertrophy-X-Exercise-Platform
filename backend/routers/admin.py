@@ -620,7 +620,7 @@ def admin_edit_user(data: AdminEditUser = Body(...),
         new_pass = update_data.pop("new_password", None)
 
         if new_pass is not None and str(new_pass).strip() != "":
-            conn.execute("UPDATE users SET password_hash = ?, password_salt = '', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            conn.execute("UPDATE users SET password_hash = ?, password_salt = '', password_changed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                          (_hash_password(str(new_pass).strip()), data.user_id))
 
         is_admin_target = (user.get("role") == "admin" or user.get("is_admin") or user.get("username") == ADMIN_USERNAME)

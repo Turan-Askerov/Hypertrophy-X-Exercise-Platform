@@ -1,4 +1,5 @@
 """Kullanıcı CRUD ve profil yönetim servisleri."""
+import json
 import sqlite3
 from typing import Union
 from fastapi import HTTPException
@@ -14,6 +15,7 @@ def get_user_by_username(username: str):
                COALESCE(NULLIF(u.nickname, ''), NULLIF(ap.nickname, ''), '') as nickname,
                COALESCE(NULLIF(u.avatar_url, ''), NULLIF(ap.avatar_url, ''), '') as avatar_url,
                u.password_hash, u.password_salt, u.role, u.is_active, u.is_admin, u.created_at, u.updated_at,
+               COALESCE(u.password_changed_at, u.created_at) as password_changed_at,
                COALESCE(ap.age, u.age) as age,
                COALESCE(ap.gender, u.gender) as gender,
                COALESCE(ap.height, u.height) as height,
@@ -54,6 +56,7 @@ def get_user_by_id(user_id: int):
                COALESCE(NULLIF(u.nickname, ''), NULLIF(ap.nickname, ''), '') as nickname,
                COALESCE(NULLIF(u.avatar_url, ''), NULLIF(ap.avatar_url, ''), '') as avatar_url,
                u.password_hash, u.password_salt, u.role, u.is_active, u.is_admin, u.created_at, u.updated_at,
+               COALESCE(u.password_changed_at, u.created_at) as password_changed_at,
                COALESCE(ap.age, u.age) as age,
                COALESCE(ap.gender, u.gender) as gender,
                COALESCE(ap.height, u.height) as height,
@@ -135,7 +138,7 @@ def create_user(username: str, password: str, email: str = ""):
     try:
         cur = conn.cursor()
         cur.execute(
-            "INSERT INTO users (username, password_hash, password_salt, role, is_active, email) VALUES (?, ?, '', 'athlete', 1, ?)",
+            "INSERT INTO users (username, password_hash, password_salt, role, is_active, email, password_changed_at) VALUES (?, ?, '', 'athlete', 1, ?, CURRENT_TIMESTAMP)",
             (clean_username, h, clean_email)
         )
         new_id = getattr(cur, "lastrowid", None)
@@ -208,3 +211,137 @@ def update_user_profile(data: dict, user_ref: Union[int, str]):
         conn.commit()
     conn.close()
     return get_user_by_id(user_id)
+
+
+MAX_CUSTOM_SESSION_TYPES = 30
+MAX_CUSTOM_SESSION_TYPE_LENGTH = 48
+_RESERVED_BUILTIN_SESSION_TYPES = frozenset({
+    "push",
+    "pull",
+    "legs",
+    "upper",
+    "üst vücut",
+    "ust vucut",
+    "lower",
+    "alt vücut",
+    "alt vucut",
+    "full body",
+    "tam vücut",
+    "tam vucut",
+    "arms",
+    "core",
+    "rotatorlar",
+    "kardiyo",
+    "diğer",
+    "diger",
+    "custom",
+})
+
+
+def normalize_custom_session_types(raw_types, strict: bool = False) -> list[str]:
+    if not isinstance(raw_types, list):
+        return []
+    if strict and len(raw_types) > MAX_CUSTOM_SESSION_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"En fazla {MAX_CUSTOM_SESSION_TYPES} özel seans türü kaydedilebilir.",
+        )
+
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in raw_types:
+        label = " ".join(str(raw or "").split())
+        if not label:
+            continue
+        if len(label) > MAX_CUSTOM_SESSION_TYPE_LENGTH:
+            if strict:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Özel seans adı en fazla {MAX_CUSTOM_SESSION_TYPE_LENGTH} karakter olabilir.",
+                )
+            continue
+        key = label.lower()
+        if key in _RESERVED_BUILTIN_SESSION_TYPES or key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(label)
+        if len(cleaned) >= MAX_CUSTOM_SESSION_TYPES:
+            break
+    return cleaned
+
+
+def parse_dashboard_preferences(raw_preferences) -> dict:
+    if isinstance(raw_preferences, dict):
+        preferences = dict(raw_preferences)
+    else:
+        try:
+            preferences = json.loads(raw_preferences or "{}")
+        except (TypeError, ValueError, json.JSONDecodeError):
+            preferences = {}
+
+    if not isinstance(preferences, dict):
+        preferences = {}
+    if not isinstance(preferences.get("pr_targets"), dict):
+        preferences["pr_targets"] = {}
+    if "custom_session_types" in preferences:
+        preferences["custom_session_types"] = normalize_custom_session_types(
+            preferences.get("custom_session_types")
+        )
+    preferences.setdefault("schema_version", 1)
+    return preferences
+
+
+def update_custom_session_types(user_id: int, raw_types: list[str]):
+    cleaned = normalize_custom_session_types(raw_types, strict=True)
+    conn = get_db()
+    try:
+        row = conn.execute(
+            """
+            SELECT COALESCE(
+                NULLIF(u.dashboard_preferences, '{}'),
+                NULLIF(ap.dashboard_preferences, '{}'),
+                '{}'
+            ) as dashboard_preferences
+            FROM users u
+            LEFT JOIN athlete_profiles ap ON u.id = ap.user_id
+            WHERE u.id = ?
+            """,
+            (user_id,),
+        ).fetchone()
+        if not row:
+            return None
+
+        preferences = parse_dashboard_preferences(dict(row).get("dashboard_preferences", "{}"))
+        preferences["custom_session_types"] = cleaned
+        preferences["schema_version"] = max(1, int(preferences.get("schema_version") or 1))
+        pref_json = json.dumps(preferences, ensure_ascii=False)
+
+        cur = conn.cursor()
+        cur.execute(
+            "UPDATE users SET dashboard_preferences = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (pref_json, user_id),
+        )
+        ap_exists = conn.execute(
+            "SELECT user_id FROM athlete_profiles WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        if ap_exists:
+            cur.execute(
+                "UPDATE athlete_profiles SET dashboard_preferences = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?",
+                (pref_json, user_id),
+            )
+        conn.commit()
+    except HTTPException:
+        conn.rollback()
+        raise
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+    result = get_user_by_id(user_id)
+    if result:
+        result.pop("password_hash", None)
+        result.pop("password_salt", None)
+    return result

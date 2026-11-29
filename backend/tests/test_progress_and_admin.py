@@ -164,3 +164,131 @@ def test_admin_db_info_and_tables(client, admin_headers):
     assert res_tables.status_code == 200
     assert isinstance(res_tables.json(), list)
 
+
+def test_personal_records_tie_break_and_earliest_date():
+    """Eşit ağırlıkta en yüksek tekrarı, aynı derece tekrarlandığında ise ilk tarihi seçtiğini doğrula."""
+    from services.stats_service import get_personal_records
+
+    # API'deki `ORDER BY date DESC` sırası ile birebir aynı (en yeni antrenman başta)
+    workouts_desc = [
+        {
+            "date": "2026-11-23",
+            "exercises": [
+                {
+                    "exercise_id": "incline-dumbbell-press",
+                    "exercise_name": "Incline Dumbbell Press",
+                    "muscle_group": "Chest",
+                    "sets_data": [{"weight_kg": 30.0, "reps": 8}],
+                },
+                {
+                    "exercise_id": "overhead-press",
+                    "exercise_name": "Overhead Press",
+                    "muscle_group": "Shoulders",
+                    "sets_data": [
+                        {"weight_kg": 50.0, "reps": 6},
+                        {"weight_kg": 40.0, "reps": 10},  # hafif setin tekrarı PR'a karışmamalı
+                    ],
+                },
+                {
+                    "exercise_id": "dips-bw",
+                    "exercise_name": "Dips",
+                    "muscle_group": "Triceps",
+                    "sets_data": [{"weight_kg": 0.0, "reps": 20}],
+                },
+            ],
+        },
+        {
+            "date": "2026-11-19",
+            "exercises": [
+                {
+                    "exercise_id": "incline-dumbbell-press",
+                    "exercise_name": "Incline Dumbbell Press",
+                    "muscle_group": "Chest",
+                    "sets_data": [{"weight_kg": 35.0, "reps": 4}],
+                },
+            ],
+        },
+        {
+            "date": "2026-11-06",
+            "exercises": [
+                {
+                    "exercise_id": "incline-dumbbell-press",
+                    "exercise_name": "Incline Dumbbell Press",
+                    "muscle_group": "Chest",
+                    "sets_data": [
+                        {"weight_kg": 35.0, "reps": 4},
+                        {"weight_kg": 35.0, "reps": 7},
+                    ],
+                },
+            ],
+        },
+        {
+            "date": "2026-10-15",
+            "exercises": [
+                {
+                    "exercise_id": "bench-press",
+                    "exercise_name": "Bench Press",
+                    "muscle_group": "Chest",
+                    "sets_data": [
+                        {"weight_kg": 80.0, "reps": 3},
+                        {"weight_kg": 70.0, "reps": 8},
+                    ],
+                },
+            ],
+        },
+        {
+            "date": "2026-10-10",
+            "exercises": [
+                {
+                    "exercise_id": "overhead-press",
+                    "exercise_name": "Overhead Press",
+                    "muscle_group": "Shoulders",
+                    "sets_data": [{"weight_kg": 50.0, "reps": 6}],
+                },
+                {
+                    "exercise_id": "bench-press",
+                    "exercise_name": "Bench Press",
+                    "muscle_group": "Chest",
+                    "sets_data": [{"weight_kg": 80.0, "reps": 4}],
+                },
+            ],
+        },
+        {
+            "date": "2026-09-30",
+            "exercises": [
+                {
+                    "exercise_id": "dips-bw",
+                    "exercise_name": "Dips",
+                    "muscle_group": "Triceps",
+                    "sets_data": [{"weight_kg": 0.0, "reps": 20}],
+                },
+            ],
+        },
+    ]
+
+    records = get_personal_records(workouts_desc)
+    by_id = {r["exercise_id"]: r for r in records}
+
+    # İlk eleman son antrenmanın ilk hareketi kalmaya devam etmeli
+    assert records[0]["exercise"] == "Incline Dumbbell Press"
+
+    # Incline DB Press: 19.11'deki 35x4 yerine 06.11'deki 35x7 seçilmeli
+    assert by_id["incline-dumbbell-press"]["max_weight"] == 35.0
+    assert by_id["incline-dumbbell-press"]["max_reps"] == 7
+    assert by_id["incline-dumbbell-press"]["date"] == "2026-11-06"
+
+    # Overhead Press: 40x10 karışmamalı ve 50x6 eşitliğinde ilk tarih (2026-10-10) seçilmeli
+    assert by_id["overhead-press"]["max_weight"] == 50.0
+    assert by_id["overhead-press"]["max_reps"] == 6
+    assert by_id["overhead-press"]["date"] == "2026-10-10"
+
+    # Bench Press: 15.10'daki 70x8 yoksayılıp 10.10'daki 80x4 seçilmeli
+    assert by_id["bench-press"]["max_weight"] == 80.0
+    assert by_id["bench-press"]["max_reps"] == 4
+    assert by_id["bench-press"]["date"] == "2026-10-10"
+
+    # Bodyweight (Dips): 20 tekrar eşitliğinde ilk yapılan tarih (2026-09-30) seçilmeli
+    assert by_id["dips-bw"]["metric_type"] == "reps"
+    assert by_id["dips-bw"]["max_reps"] == 20
+    assert by_id["dips-bw"]["date"] == "2026-09-30"
+

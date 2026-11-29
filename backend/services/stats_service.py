@@ -200,9 +200,55 @@ def generate_split(days_per_week: int, goal: str = "bulk") -> dict:
     }
 
 
+def _record_date_sort_key(raw_date: object) -> str:
+    """PR tarih eşitliğinde en erken tarihi seçmek için normalize tarih anahtarı üretir."""
+    raw_str = str(raw_date or "").strip()
+    if not raw_str:
+        return "9999-99-99"
+    date_part = raw_str.split()[0].split("T")[0]
+    time_part = raw_str[len(date_part):].strip()
+    if "." in date_part:
+        dot_parts = date_part.split(".")
+        if len(dot_parts) == 3:
+            date_part = f"{dot_parts[2].zfill(4)}-{dot_parts[1].zfill(2)}-{dot_parts[0].zfill(2)}"
+    if len(date_part) >= 10 and date_part[4] == "-" and date_part[7] == "-":
+        return f"{date_part[:10]} {time_part}" if time_part else date_part[:10]
+    return f"9999-99-99 {raw_str}"
+
+
+def _best_session_set(sets_list: list, metric_type: str) -> tuple[tuple[float, float], float, int] | None:
+    """Tek seans içindeki setlerden gerçek PR çiftini (ağırlık, o ağırlıktaki max tekrar) döndürür."""
+    candidates: list[tuple[tuple[float, float], float, int]] = []
+    for item in sets_list:
+        if not isinstance(item, dict):
+            continue
+        raw_weight = item.get("weight_kg") if item.get("weight_kg") is not None else item.get("weight", 0)
+        try:
+            weight_kg = float(raw_weight or 0)
+            reps = max(0, int(item.get("reps", 0) or 0))
+        except (TypeError, ValueError):
+            continue
+
+        if metric_type == "reps":
+            if reps <= 0:
+                continue
+            candidates.append(((float(reps), weight_kg), weight_kg, reps))
+        else:
+            if weight_kg <= 0:
+                continue
+            candidates.append(((weight_kg, float(reps)), weight_kg, reps))
+
+    if not candidates:
+        return None
+    return max(candidates, key=lambda entry: entry[0])
+
+
 def get_personal_records(workouts):
     records = {}
+    best_meta = {}
     for workout in workouts:
+        workout_date = workout.get("date", "")
+        candidate_date_key = _record_date_sort_key(workout_date)
         for entry in workout.get("exercises", []):
             meta = _canonical_exercise_from_entry(entry)
             record_id = (
@@ -244,18 +290,21 @@ def get_personal_records(workouts):
             sets_list = entry.get("sets_data", [])
             if not sets_list:
                 continue
-            try:
-                best_value = max(
-                    int(item.get("reps", 0))
-                    if metric_type == "reps"
-                    else float(item.get("weight_kg", 0))
-                    for item in sets_list
-                )
-            except (TypeError, ValueError):
+
+            best_set = _best_session_set(sets_list, metric_type)
+            if best_set is None:
                 continue
-            if best_value <= 0:
-                continue
-            if record_id not in records or best_value > records[record_id]["record_value"]:
+            best_score, best_weight, best_reps = best_set
+            best_value = best_reps if metric_type == "reps" else best_weight
+
+            prev_meta = best_meta.get(record_id)
+            should_update = (
+                prev_meta is None
+                or best_score > prev_meta[0]
+                or (best_score == prev_meta[0] and candidate_date_key < prev_meta[1])
+            )
+            if should_update:
+                best_meta[record_id] = (best_score, candidate_date_key)
                 records[record_id] = {
                     "exercise_id": record_id,
                     "exercise": display_name,
@@ -273,13 +322,9 @@ def get_personal_records(workouts):
                     "category": meta.get("category", "") if meta else "",
                     "record_value": best_value,
                     "metric_type": metric_type,
-                    "max_weight": best_value if metric_type == "weight_kg" else 0,
-                    "max_reps": (
-                        best_value
-                        if metric_type == "reps"
-                        else max(int(item.get("reps", 0)) for item in sets_list)
-                    ),
-                    "date": workout.get("date", ""),
+                    "max_weight": best_weight if metric_type == "weight_kg" else 0,
+                    "max_reps": best_reps,
+                    "date": workout_date,
                 }
     return list(records.values())
 

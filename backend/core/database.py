@@ -140,7 +140,8 @@ def init_db():
                 custom_split TEXT NOT NULL DEFAULT '[]',
                 dashboard_preferences TEXT NOT NULL DEFAULT '{}',
                 created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                password_changed_at TEXT DEFAULT NULL
             );
 
             CREATE TABLE IF NOT EXISTS workouts (
@@ -258,6 +259,7 @@ def init_db():
             "ALTER TABLE users ADD COLUMN nickname TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE users ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE users ADD COLUMN target_weight REAL DEFAULT NULL",
+            "ALTER TABLE users ADD COLUMN password_changed_at TEXT DEFAULT NULL",
             "ALTER TABLE athlete_profiles ADD COLUMN email TEXT DEFAULT ''",
             "ALTER TABLE athlete_profiles ADD COLUMN nickname TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE athlete_profiles ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''",

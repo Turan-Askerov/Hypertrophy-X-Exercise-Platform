@@ -208,7 +208,7 @@ def confirm_registration(token: str, code: str) -> Dict[str, Any]:
     try:
         cur = conn.cursor()
         cur.execute(
-            "INSERT INTO users (username, password_hash, password_salt, role, is_active, email) VALUES (?, ?, '', 'athlete', 1, ?)",
+            "INSERT INTO users (username, password_hash, password_salt, role, is_active, email, password_changed_at) VALUES (?, ?, '', 'athlete', 1, ?, CURRENT_TIMESTAMP)",
             (username, password_hash, email),
         )
         new_id = getattr(cur, "lastrowid", None)

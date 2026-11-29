@@ -16,7 +16,7 @@ from program_schedule_sync import (
     is_rest_day,
     reconcile_week,
 )
-from services.user_service import get_user_by_id
+from services.user_service import get_user_by_id, parse_dashboard_preferences
 
 
 def _normalize_exercise_text(value: object) -> str:
@@ -145,21 +145,7 @@ def _iter_workout_exercises(workout: dict):
     return _normalize_workout_exercises(raw)
 
 
-def _parse_dashboard_preferences(raw_preferences) -> dict:
-    if isinstance(raw_preferences, dict):
-        preferences = dict(raw_preferences)
-    else:
-        try:
-            preferences = json.loads(raw_preferences or "{}")
-        except (TypeError, ValueError, json.JSONDecodeError):
-            preferences = {}
-
-    if not isinstance(preferences, dict):
-        preferences = {}
-    if not isinstance(preferences.get("pr_targets"), dict):
-        preferences["pr_targets"] = {}
-    preferences.setdefault("schema_version", 1)
-    return preferences
+_parse_dashboard_preferences = parse_dashboard_preferences
 
 
 def _schedule_week_index(

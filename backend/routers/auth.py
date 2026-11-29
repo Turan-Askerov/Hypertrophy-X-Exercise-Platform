@@ -189,15 +189,20 @@ def confirm_change_password(
     )
 
     new_hash = record["payload"]
+    changed_at = datetime.now(timezone.utc).isoformat()
     conn.execute(
-        "UPDATE users SET password_hash = ?, password_salt = '', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-        (new_hash, user["id"]),
+        "UPDATE users SET password_hash = ?, password_salt = '', password_changed_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_hash, changed_at, user["id"]),
     )
     conn.execute("UPDATE security_verifications SET used = 1 WHERE id = ?", (record["id"],))
     conn.commit()
     conn.close()
 
-    return {"success": True, "message": "Şifreniz başarıyla güncellendi!"}
+    return {
+        "success": True,
+        "message": "Şifreniz başarıyla güncellendi!",
+        "password_changed_at": changed_at,
+    }
 
 
 @router.post("/change-password")
@@ -452,10 +457,11 @@ def reset_password(data: ResetPasswordRequest = Body(...)):
             )
 
     new_hash = _hash_password(new_password)
+    changed_at = datetime.now(timezone.utc).isoformat()
 
     conn.execute(
-        "UPDATE users SET password_hash = ?, password_salt = '', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-        (new_hash, user_id),
+        "UPDATE users SET password_hash = ?, password_salt = '', password_changed_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_hash, changed_at, user_id),
     )
     conn.execute("UPDATE password_resets SET used = 1 WHERE id = ?", (record["id"],))
     conn.commit()

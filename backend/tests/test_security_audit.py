@@ -379,5 +379,75 @@ def test_delete_account_email_otp_flow(client):
     assert row is None
 
 
+def test_password_changed_at_tracks_only_password_updates(client):
+    """password_changed_at kayıt tarihinde set edilmeli, profil güncellemesinde değişmemeli, şifre değişiminde güncellenmelidir."""
+    username = "pwd_ts_user"
+    old_password = "StrongPassword123!"
+    reg_res = client.post("/api/auth/register", json={
+        "username": username,
+        "password": old_password,
+        "email": "pwd_ts@example.com",
+    })
+    assert reg_res.status_code == 200
+    reg_data = reg_res.json()
+    confirm_reg = client.post("/api/auth/register/confirm", json={
+        "token": reg_data["token"],
+        "code": reg_data["test_code"],
+    })
+    assert confirm_reg.status_code == 200
+    reg_user = confirm_reg.json()["user"]
+    assert reg_user["password_changed_at"] == reg_user["created_at"]
+
+    token_jwt = confirm_reg.json()["token"]
+    headers = {"Authorization": f"Bearer {token_jwt}", "Content-Type": "application/json"}
+
+    # Eski kullanıcı simülasyonu: password_changed_at NULL olsa bile created_at dönmeli
+    conn = get_db()
+    conn.execute(
+        "UPDATE users SET created_at = '2026-07-23T00:22:19+00:00', password_changed_at = NULL WHERE username = ?",
+        (username,),
+    )
+    conn.commit()
+    conn.close()
+
+    me_before = client.get("/api/user", headers=headers)
+    assert me_before.status_code == 200
+    assert me_before.json()["password_changed_at"] == "2026-07-23T00:22:19+00:00"
+
+    # Profil bilgileri güncellenince updated_at değişir ama password_changed_at kayıt tarihini korur
+    prof_res = client.post("/api/user", headers=headers, json={"weight": 82.5, "nickname": "Demir"})
+    assert prof_res.status_code == 200
+    assert prof_res.json()["password_changed_at"] == "2026-07-23T00:22:19+00:00"
+
+    # Şifre değiştirme onaylandığında password_changed_at gerçek değişim zamanına güncellenir
+    req_res = client.post("/api/auth/change-password/request", headers=headers, json={
+        "old_password": old_password,
+        "new_password": "NewStrongPassword789!",
+    })
+    assert req_res.status_code == 200
+    otp_token = req_res.json()["token"]
+    conn = get_db()
+    otp_row = conn.execute(
+        "SELECT code FROM security_verifications WHERE token = ?",
+        (otp_token,),
+    ).fetchone()
+    conn.close()
+    assert otp_row is not None
+    otp_code = otp_row["code"]
+
+    conf_res = client.post("/api/auth/change-password/confirm", headers=headers, json={
+        "token": otp_token,
+        "code": otp_code,
+    })
+    assert conf_res.status_code == 200
+    changed_at = conf_res.json()["password_changed_at"]
+    assert changed_at and changed_at != "2026-07-23T00:22:19+00:00"
+
+    me_after = client.get("/api/user", headers=headers)
+    assert me_after.status_code == 200
+    assert me_after.json()["password_changed_at"] == changed_at
+
+
+
 
 
