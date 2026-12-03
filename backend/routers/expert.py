@@ -58,6 +58,8 @@ from models.schemas import (
     ExpertGymDataRequest,
     ExpertEquipmentPreferencesRequest,
     ExpertMovementPreferencesRequest,
+    AIChatAppendMessagesRequest,
+    AIChatUpdateSessionRequest,
 )
 
 router = APIRouter(tags=["expert"])
@@ -849,9 +851,24 @@ def delete_expert_gym(gym_id: str, user: dict = Depends(_resolve_current_user)):
     try:
         profile = _expert_data_profile(conn, user["id"])
         gyms = profile.get("gyms") or []
-        updated = [item for item in gyms if not (isinstance(item, dict) and item.get("id") == gym_id)]
-        if len(updated) == len(gyms):
+        deleted_gym = next(
+            (item for item in gyms if isinstance(item, dict) and item.get("id") == gym_id),
+            None,
+        )
+        if deleted_gym is None:
             raise HTTPException(status_code=404, detail="Salon kaydı bulunamadı.")
+
+        updated = [
+            dict(item)
+            for item in gyms
+            if isinstance(item, dict) and item.get("id") != gym_id
+        ]
+        # Silinen salon varsayılan ise kalan kayıtlardan rastgele birini yeni varsayılan yap
+        if bool(deleted_gym.get("is_default")) and updated:
+            for item in updated:
+                item["is_default"] = False
+            secrets.choice(updated)["is_default"] = True
+
         profile["gyms"] = _normalize_gyms_with_default(updated)
         _save_expert_data_profile(conn, user["id"], profile)
     finally:
@@ -1102,3 +1119,332 @@ def reset_legacy_expert_data(data: ExpertLegacyResetRequest = Body(...),
     finally:
         conn.close()
     return _expert_data_state(user)
+
+
+# ═══════════════════════════════════════════════
+# BİLİMSEL ANALİZ — AI KOÇ SOHBET GEÇMİŞİ (2 TABLO)
+# ═══════════════════════════════════════════════
+def _iso_str(val) -> str:
+    if val is None:
+        return ""
+    if hasattr(val, "isoformat"):
+        return val.isoformat()
+    return str(val)
+
+
+def _parse_structured_payload(raw):
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, (dict, list)):
+        return raw
+    try:
+        return json.loads(raw)
+    except Exception:
+        return None
+
+
+@router.get("/api/expert-data/ai-chats")
+def list_ai_chat_sessions(user: dict = Depends(_resolve_current_user)):
+    """Kullanıcının kayıtlı AI sohbet başlıklarını (mesaj içerikleri olmadan) hafifçe döndürür."""
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            """
+            SELECT
+                s.id,
+                s.title,
+                s.provider,
+                s.model,
+                s.is_pinned,
+                s.created_at,
+                s.updated_at,
+                COUNT(m.id) AS message_count
+            FROM ai_chat_sessions s
+            LEFT JOIN ai_chat_messages m ON m.session_id = s.id
+            WHERE s.user_id = ?
+            GROUP BY s.id, s.title, s.provider, s.model, s.is_pinned, s.created_at, s.updated_at
+            ORDER BY s.is_pinned DESC, s.updated_at DESC
+            """,
+            (user["id"],),
+        ).fetchall()
+        sessions = [
+            {
+                "id": str(row["id"]),
+                "title": str(row["title"] or "Yeni Antrenman Analizi"),
+                "provider": str(row["provider"] or "gemini"),
+                "model": str(row["model"] or "gemini-3.5-flash-lite"),
+                "is_pinned": bool(row["is_pinned"]),
+                "message_count": int(row["message_count"] or 0),
+                "created_at": _iso_str(row["created_at"]),
+                "updated_at": _iso_str(row["updated_at"]),
+            }
+            for row in rows
+        ]
+    finally:
+        conn.close()
+    return {"success": True, "sessions": sessions}
+
+
+@router.patch("/api/expert-data/ai-chats/{session_id}")
+def update_ai_chat_session(
+    session_id: str,
+    data: AIChatUpdateSessionRequest = Body(...),
+    user: dict = Depends(_resolve_current_user),
+):
+    """Sohbet başlığını yeniden adlandırır veya sabitleme (pin) durumunu günceller."""
+    clean_id = str(session_id or "").strip()
+    if not clean_id:
+        raise HTTPException(status_code=400, detail="Geçersiz sohbet kimliği.")
+
+    conn = get_db()
+    try:
+        existing = conn.execute(
+            """
+            SELECT id, title, provider, model, is_pinned, created_at, updated_at
+            FROM ai_chat_sessions
+            WHERE id = ? AND user_id = ?
+            """,
+            (clean_id, user["id"]),
+        ).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Sohbet bulunamadı.")
+
+        next_title = (
+            str(data.title).strip()[:120]
+            if data.title is not None and str(data.title).strip()
+            else str(existing["title"] or "Yeni Antrenman Analizi")
+        )
+        next_pinned = (
+            (1 if data.is_pinned else 0)
+            if data.is_pinned is not None
+            else int(existing["is_pinned"] or 0)
+        )
+
+        conn.execute(
+            """
+            UPDATE ai_chat_sessions
+            SET title = ?, is_pinned = ?
+            WHERE id = ? AND user_id = ?
+            """,
+            (next_title, next_pinned, clean_id, user["id"]),
+        )
+        count_row = conn.execute(
+            "SELECT COUNT(id) AS cnt FROM ai_chat_messages WHERE session_id = ?",
+            (clean_id,),
+        ).fetchone()
+        total_count = int(count_row["cnt"] or 0) if count_row else 0
+        conn.commit()
+
+        updated_session = {
+            "id": clean_id,
+            "title": next_title,
+            "provider": str(existing["provider"] or "gemini"),
+            "model": str(existing["model"] or "gemini-3.5-flash-lite"),
+            "is_pinned": bool(next_pinned),
+            "message_count": total_count,
+            "created_at": _iso_str(existing["created_at"]),
+            "updated_at": _iso_str(existing["updated_at"]),
+        }
+    finally:
+        conn.close()
+    return {"success": True, "session": updated_session}
+
+
+@router.get("/api/expert-data/ai-chats/{session_id}")
+def get_ai_chat_session(session_id: str, user: dict = Depends(_resolve_current_user)):
+    """Seçili sohbet oturumunun tüm mesajlarını (ve varsa structured_payload'larını) döndürür."""
+    clean_id = str(session_id or "").strip()
+    if not clean_id:
+        raise HTTPException(status_code=400, detail="Geçersiz sohbet kimliği.")
+
+    conn = get_db()
+    try:
+        session_row = conn.execute(
+            """
+            SELECT id, title, provider, model, is_pinned, created_at, updated_at
+            FROM ai_chat_sessions
+            WHERE id = ? AND user_id = ?
+            """,
+            (clean_id, user["id"]),
+        ).fetchone()
+        if not session_row:
+            raise HTTPException(status_code=404, detail="Sohbet bulunamadı.")
+
+        msg_rows = conn.execute(
+            """
+            SELECT id, role, content, structured_payload, created_at
+            FROM ai_chat_messages
+            WHERE session_id = ?
+            ORDER BY id ASC
+            """,
+            (clean_id,),
+        ).fetchall()
+
+        messages = [
+            {
+                "id": str(row["id"]),
+                "role": "assistant" if str(row["role"]) == "assistant" else "user",
+                "content": str(row["content"] or ""),
+                "structured_payload": _parse_structured_payload(row["structured_payload"]),
+                "created_at": _iso_str(row["created_at"]),
+            }
+            for row in msg_rows
+        ]
+        session_payload = {
+            "id": str(session_row["id"]),
+            "title": str(session_row["title"] or "Yeni Antrenman Analizi"),
+            "provider": str(session_row["provider"] or "gemini"),
+            "model": str(session_row["model"] or "gemini-3.5-flash-lite"),
+            "is_pinned": bool(session_row["is_pinned"]),
+            "message_count": len(messages),
+            "created_at": _iso_str(session_row["created_at"]),
+            "updated_at": _iso_str(session_row["updated_at"]),
+            "messages": messages,
+        }
+    finally:
+        conn.close()
+    return {"success": True, "session": session_payload}
+
+
+@router.post("/api/expert-data/ai-chats/{session_id}/messages")
+def append_ai_chat_messages(
+    session_id: str,
+    data: AIChatAppendMessagesRequest = Body(...),
+    user: dict = Depends(_resolve_current_user),
+):
+    """Sohbet oturumunu oluşturur/günceller ve gelen yeni mesajları ai_chat_messages tablosuna ekler."""
+    clean_id = str(session_id or "").strip()
+    if not clean_id or len(clean_id) > 120:
+        raise HTTPException(status_code=400, detail="Geçersiz sohbet kimliği.")
+    if not data.messages:
+        raise HTTPException(status_code=400, detail="En az bir mesaj gereklidir.")
+
+    now_iso = datetime.utcnow().isoformat()
+    provider = str(data.provider or "gemini").strip()[:40]
+    model = str(data.model or "gemini-3.5-flash-lite").strip()[:80]
+    incoming_title = str(data.title or "").strip()[:120]
+
+    conn = get_db()
+    try:
+        existing = conn.execute(
+            "SELECT id, user_id, title, is_pinned, created_at FROM ai_chat_sessions WHERE id = ?",
+            (clean_id,),
+        ).fetchone()
+
+        if existing and int(existing["user_id"]) != int(user["id"]):
+            raise HTTPException(status_code=403, detail="Bu sohbete erişim yetkiniz yok.")
+
+        if not existing:
+            first_user_text = next(
+                (str(m.content or "").strip() for m in data.messages if m.role == "user"),
+                "",
+            )
+            final_title = incoming_title or (
+                (first_user_text[:28] + "…") if len(first_user_text) > 28 else (first_user_text or "Yeni Antrenman Analizi")
+            )
+            is_pinned_val = False
+            conn.execute(
+                """
+                INSERT INTO ai_chat_sessions (id, user_id, title, provider, model, is_pinned, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (clean_id, user["id"], final_title, provider, model, 0, now_iso, now_iso),
+            )
+            created_at_str = now_iso
+        else:
+            existing_title = str(existing["title"] or "").strip()
+            if not existing_title or existing_title == "Yeni Antrenman Analizi":
+                final_title = incoming_title or existing_title or "Yeni Antrenman Analizi"
+            else:
+                final_title = existing_title
+            is_pinned_val = bool(existing["is_pinned"])
+            created_at_str = _iso_str(existing["created_at"])
+            conn.execute(
+                """
+                UPDATE ai_chat_sessions
+                SET title = ?, provider = ?, model = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (final_title, provider, model, now_iso, clean_id, user["id"]),
+            )
+
+        inserted_messages = []
+        cur = conn.cursor()
+        for msg in data.messages:
+            role = "assistant" if str(msg.role).strip() == "assistant" else "user"
+            content = str(msg.content or "").strip()
+            if not content:
+                continue
+            payload_json = (
+                json.dumps(msg.structured_payload, ensure_ascii=False)
+                if msg.structured_payload is not None
+                else None
+            )
+            cur.execute(
+                """
+                INSERT INTO ai_chat_messages (session_id, role, content, structured_payload, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (clean_id, role, content, payload_json, now_iso),
+            )
+            inserted_messages.append(
+                {
+                    "id": str(cur.lastrowid or f"m-{secrets.token_hex(4)}"),
+                    "role": role,
+                    "content": content,
+                    "structured_payload": msg.structured_payload,
+                    "created_at": now_iso,
+                }
+            )
+
+        count_row = conn.execute(
+            "SELECT COUNT(id) AS cnt FROM ai_chat_messages WHERE session_id = ?",
+            (clean_id,),
+        ).fetchone()
+        total_count = int(count_row["cnt"] or 0) if count_row else len(inserted_messages)
+
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {
+        "success": True,
+        "session": {
+            "id": clean_id,
+            "title": final_title,
+            "provider": provider,
+            "model": model,
+            "is_pinned": is_pinned_val,
+            "message_count": total_count,
+            "created_at": created_at_str,
+            "updated_at": now_iso,
+        },
+        "inserted_messages": inserted_messages,
+    }
+
+
+@router.delete("/api/expert-data/ai-chats/{session_id}")
+def delete_ai_chat_session(session_id: str, user: dict = Depends(_resolve_current_user)):
+    """Kullanıcının seçili sohbet oturumunu ve tüm bağlı mesajlarını siler."""
+    clean_id = str(session_id or "").strip()
+    if not clean_id:
+        raise HTTPException(status_code=400, detail="Geçersiz sohbet kimliği.")
+
+    conn = get_db()
+    try:
+        existing = conn.execute(
+            "SELECT id FROM ai_chat_sessions WHERE id = ? AND user_id = ?",
+            (clean_id, user["id"]),
+        ).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Sohbet bulunamadı.")
+
+        conn.execute("DELETE FROM ai_chat_messages WHERE session_id = ?", (clean_id,))
+        conn.execute(
+            "DELETE FROM ai_chat_sessions WHERE id = ? AND user_id = ?",
+            (clean_id, user["id"]),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return {"success": True, "deleted_id": clean_id}

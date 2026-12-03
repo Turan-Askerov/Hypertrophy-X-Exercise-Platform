@@ -245,6 +245,34 @@ def init_db():
                 failed_attempts INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
+
+            CREATE TABLE IF NOT EXISTS ai_chat_sessions (
+                id TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                title TEXT NOT NULL DEFAULT 'Yeni Antrenman Analizi',
+                provider TEXT NOT NULL DEFAULT 'gemini',
+                model TEXT NOT NULL DEFAULT 'gemini-3.5-flash-lite',
+                is_pinned INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS ai_chat_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                structured_payload TEXT DEFAULT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                FOREIGN KEY (session_id) REFERENCES ai_chat_sessions(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_ai_chat_sessions_user_updated
+                ON ai_chat_sessions (user_id, updated_at DESC);
+
+            CREATE INDEX IF NOT EXISTS idx_ai_chat_messages_session_id
+                ON ai_chat_messages (session_id, id ASC);
         """)
 
         # Eski SQLite dosyaları için geriye dönük sütun eklemeleri
@@ -271,6 +299,7 @@ def init_db():
             "ALTER TABLE workouts ADD COLUMN entry_mode TEXT NOT NULL DEFAULT 'live'",
             "ALTER TABLE expert_profiles ADD COLUMN rpe_checkins_json TEXT NOT NULL DEFAULT '[]'",
             "ALTER TABLE password_resets ADD COLUMN failed_attempts INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE ai_chat_sessions ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0",
         ):
             try:
                 cur.execute(statement)

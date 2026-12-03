@@ -343,3 +343,23 @@ class NutritionLogSchema(BaseModel):
 
 class NutritionLogUpdateSchema(NutritionLogSchema):
     original_date: str
+
+
+# ── AI Koç Sohbet Modelleri ──
+class AIChatMessageInput(BaseModel):
+    role: str
+    content: str
+    structured_payload: Optional[Any] = None
+
+
+class AIChatAppendMessagesRequest(BaseModel):
+    title: Optional[str] = None
+    provider: Optional[str] = "gemini"
+    model: Optional[str] = "gemini-3.5-flash-lite"
+    messages: List[AIChatMessageInput] = Field(default_factory=list)
+
+
+class AIChatUpdateSessionRequest(BaseModel):
+    title: Optional[str] = None
+    is_pinned: Optional[bool] = None
+
