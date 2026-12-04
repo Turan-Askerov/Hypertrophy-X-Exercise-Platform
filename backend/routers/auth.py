@@ -279,14 +279,14 @@ def forgot_password(data: ForgotPasswordRequest = Body(...)):
             "success": True,
             "reset_token": dummy_token,
             "masked_email": "k***@***.***",
-            "expires_in_minutes": 15,
+            "expires_in_minutes": 5,
             "message": "Eğer bu hesap sistemde kayıtlıysa, 6 haneli doğrulama kodu gönderildi.",
         }
 
     # ── GÜVENLİK 3: 6 Haneli Kriptografik OTP (1.000.000 kombinasyon) ──
     code = f"{secrets.randbelow(1000000):06d}"
     reset_token = secrets.token_hex(20)
-    expires_at = (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()
+    expires_at = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
 
     conn = get_db()
     conn.execute(
@@ -307,7 +307,7 @@ def forgot_password(data: ForgotPasswordRequest = Body(...)):
         "success": True,
         "reset_token": reset_token,
         "masked_email": mask_email(user_email),
-        "expires_in_minutes": 15,
+        "expires_in_minutes": 5,
         "message": f"{mask_email(user_email)} adresine 6 haneli doğrulama kodu gönderildi.",
     }
 

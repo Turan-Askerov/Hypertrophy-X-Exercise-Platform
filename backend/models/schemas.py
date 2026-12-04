@@ -125,6 +125,7 @@ class AdminEditUser(BaseModel):
     goal: Optional[str] = None
     days_per_week: Optional[int] = None
     session_time_mins: Optional[int] = None
+    email: Optional[str] = None
     new_password: Optional[str] = None
 
 

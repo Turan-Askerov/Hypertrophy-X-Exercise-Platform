@@ -17,7 +17,11 @@ from models.schemas import (
     RequestDeleteAccountRequest,
     UserProfile,
 )
-from services.user_service import update_custom_session_types, update_user_profile
+from services.user_service import (
+    list_body_measurements,
+    update_custom_session_types,
+    update_user_profile,
+)
 from services.verification_service import (
     create_security_verification,
     verify_security_code,
@@ -32,6 +36,15 @@ router = APIRouter(prefix="/api/user", tags=["user"])
 @router.get("/")
 def get_user(user: dict = Depends(_resolve_current_user)):
     return user
+
+
+@router.get("/body-measurements")
+def get_body_measurements(
+    days: int = 365,
+    current_user: dict = Depends(_resolve_current_user),
+):
+    """Kullanıcının geçmiş boy, kilo ve BMI ölçüm kayıtlarını döner."""
+    return list_body_measurements(current_user["id"], days=days)
 
 
 @router.post("")
@@ -146,9 +159,10 @@ def confirm_email_update(
     )
 
     new_email = record["payload"]
+    changed_at = datetime.now(timezone.utc).isoformat()
     conn.execute(
-        "UPDATE users SET email = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-        (new_email, current_user["id"]),
+        "UPDATE users SET email = ?, email_changed_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (new_email, changed_at, current_user["id"]),
     )
     conn.execute(
         "UPDATE athlete_profiles SET email = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?",
@@ -163,6 +177,7 @@ def confirm_email_update(
     return {
         "success": True,
         "email": new_email,
+        "email_changed_at": changed_at,
         "message": "E-posta adresiniz başarıyla güncellendi!",
     }
 

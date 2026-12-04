@@ -141,7 +141,8 @@ def init_db():
                 dashboard_preferences TEXT NOT NULL DEFAULT '{}',
                 created_at TEXT NOT NULL DEFAULT (datetime('now')),
                 updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-                password_changed_at TEXT DEFAULT NULL
+                password_changed_at TEXT DEFAULT NULL,
+                email_changed_at TEXT DEFAULT NULL
             );
 
             CREATE TABLE IF NOT EXISTS workouts (
@@ -273,6 +274,22 @@ def init_db():
 
             CREATE INDEX IF NOT EXISTS idx_ai_chat_messages_session_id
                 ON ai_chat_messages (session_id, id ASC);
+
+            CREATE TABLE IF NOT EXISTS body_measurement_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                recorded_date TEXT NOT NULL,
+                weight_kg REAL NOT NULL,
+                height_cm REAL DEFAULT NULL,
+                bmi REAL DEFAULT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                UNIQUE(user_id, recorded_date),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_body_measurement_logs_user_date
+                ON body_measurement_logs (user_id, recorded_date ASC);
         """)
 
         # Eski SQLite dosyaları için geriye dönük sütun eklemeleri
@@ -288,6 +305,7 @@ def init_db():
             "ALTER TABLE users ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE users ADD COLUMN target_weight REAL DEFAULT NULL",
             "ALTER TABLE users ADD COLUMN password_changed_at TEXT DEFAULT NULL",
+            "ALTER TABLE users ADD COLUMN email_changed_at TEXT DEFAULT NULL",
             "ALTER TABLE athlete_profiles ADD COLUMN email TEXT DEFAULT ''",
             "ALTER TABLE athlete_profiles ADD COLUMN nickname TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE athlete_profiles ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''",

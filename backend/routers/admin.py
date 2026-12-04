@@ -618,10 +618,38 @@ def admin_edit_user(data: AdminEditUser = Body(...),
         update_data = data.model_dump(exclude_unset=True)
         update_data.pop("user_id", None)
         new_pass = update_data.pop("new_password", None)
+        raw_email = update_data.pop("email", None)
 
         if new_pass is not None and str(new_pass).strip() != "":
             conn.execute("UPDATE users SET password_hash = ?, password_salt = '', password_changed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                          (_hash_password(str(new_pass).strip()), data.user_id))
+
+        if raw_email is not None:
+            clean_email = str(raw_email).strip().lower()
+            if clean_email:
+                if "@" not in clean_email or "." not in clean_email.split("@")[-1]:
+                    raise HTTPException(
+                        status_code=400, detail="Lütfen geçerli bir e-posta adresi girin."
+                    )
+                current_email = str(user.get("email") or "").strip().lower()
+                if clean_email != current_email:
+                    existing_email = conn.execute(
+                        "SELECT id FROM users WHERE LOWER(email) = ? AND id != ?",
+                        (clean_email, data.user_id),
+                    ).fetchone()
+                    if existing_email:
+                        raise HTTPException(
+                            status_code=409,
+                            detail="Bu e-posta adresi başka bir kullanıcı tarafından kullanılmaktadır.",
+                        )
+                    conn.execute(
+                        "UPDATE users SET email = ?, email_changed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (clean_email, data.user_id),
+                    )
+                    conn.execute(
+                        "UPDATE athlete_profiles SET email = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?",
+                        (clean_email, data.user_id),
+                    )
 
         is_admin_target = (user.get("role") == "admin" or user.get("is_admin") or user.get("username") == ADMIN_USERNAME)
         if not is_admin_target:

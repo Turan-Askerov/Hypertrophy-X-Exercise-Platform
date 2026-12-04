@@ -71,10 +71,10 @@ def send_security_code_email(
       Merhaba <strong>{username}</strong>,<br>
       {body_message}
     </p>
-    <div style="background:rgba(99,102,241,0.12);border:2px dashed rgba(99,102,241,0.5);border-radius:12px;text-align:center;padding:18px;margin:24px 0;">
+    <div style="background:rgba(99,102,241,0.12);border:2px dashed rgba(99,102,241,0.5);border-radius:12px;text-align:center;padding:18px 10px;margin:24px 0;">
       <div style="font-size:11px;font-weight:700;letter-spacing:1px;color:#94a3b8;margin-bottom:6px;text-transform:uppercase;">Güvenlik Kodunuz</div>
-      <div style="font-size:36px;font-weight:900;letter-spacing:10px;color:#38bdf8;font-family:monospace;">{code}</div>
-      <div style="font-size:11.5px;color:#94a3b8;margin-top:6px;">⏱️ Bu kod <strong>15 dakika</strong> boyunca geçerlidir.</div>
+      <div style="font-size:28px;font-weight:900;letter-spacing:6px;padding-left:6px;line-height:1.2;white-space:nowrap;word-break:keep-all;color:#38bdf8;font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;">{code}</div>
+      <div style="font-size:11.5px;color:#94a3b8;margin-top:6px;">⏱️ Bu kod <strong>5 dakika</strong> boyunca geçerlidir.</div>
     </div>
     <p style="font-size:12px;line-height:1.5;color:#94a3b8;margin:0 0 20px;">
       Eğer bu işlemi siz başlatmadıysanız lütfen bu e-postayı dikkate almayınız. Bilgileriniz siz bu kodu girmedikçe değişmeyecektir.
@@ -87,7 +87,7 @@ def send_security_code_email(
 </html>"""
     plain_content = (
         f"Merhaba {username},\n\n{body_message}\n\nDoğrulama kodunuz: {code}\n"
-        "Bu kod 15 dakika boyunca geçerlidir.\n\nHypertrophy-X Ekibi"
+        "Bu kod 5 dakika boyunca geçerlidir.\n\nHypertrophy-X Ekibi"
     )
 
     logger.info(

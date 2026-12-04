@@ -18,7 +18,7 @@ from core.security import _hash_password
 
 logger = logging.getLogger("hypertrophy-x")
 
-OTP_EXPIRY_MINUTES = 15
+OTP_EXPIRY_MINUTES = 5
 MAX_FAILED_ATTEMPTS = 5
 
 
@@ -175,7 +175,7 @@ def confirm_registration(token: str, code: str) -> Dict[str, Any]:
         conn.close()
         raise HTTPException(
             status_code=400,
-            detail="Doğrulama kodunun süresi dolmuş (15 dakika). Lütfen yeniden kayıt oluşturun.",
+            detail="Doğrulama kodunun süresi dolmuş (5 dakika). Lütfen yeniden kayıt oluşturun.",
         )
 
     # Constant-time kod karşılaştırma
@@ -208,7 +208,7 @@ def confirm_registration(token: str, code: str) -> Dict[str, Any]:
     try:
         cur = conn.cursor()
         cur.execute(
-            "INSERT INTO users (username, password_hash, password_salt, role, is_active, email, password_changed_at) VALUES (?, ?, '', 'athlete', 1, ?, CURRENT_TIMESTAMP)",
+            "INSERT INTO users (username, password_hash, password_salt, role, is_active, email, password_changed_at, email_changed_at) VALUES (?, ?, '', 'athlete', 1, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
             (username, password_hash, email),
         )
         new_id = getattr(cur, "lastrowid", None)

@@ -448,6 +448,100 @@ def test_password_changed_at_tracks_only_password_updates(client):
     assert me_after.json()["password_changed_at"] == changed_at
 
 
+def test_email_changed_at_tracks_initial_user_otp_and_admin_updates(client, admin_headers):
+    """email_changed_at hesap açılışında created_at ile başlar; sadece OTP veya admin e-posta değişiminde güncellenir."""
+    username = "email_ts_user"
+    reg_res = client.post("/api/auth/register", json={
+        "username": username,
+        "password": "StrongPassword123!",
+        "email": "initial_mail@gmail.com",
+    })
+    assert reg_res.status_code == 200
+    reg_data = reg_res.json()
+    confirm_reg = client.post("/api/auth/register/confirm", json={
+        "token": reg_data["token"],
+        "code": reg_data["test_code"],
+    })
+    assert confirm_reg.status_code == 200
+    reg_user = confirm_reg.json()["user"]
+    assert reg_user["email_changed_at"] == reg_user["created_at"]
+
+    token_jwt = confirm_reg.json()["token"]
+    headers = {"Authorization": f"Bearer {token_jwt}", "Content-Type": "application/json"}
+
+    # Eski kullanıcı simülasyonu: email_changed_at NULL olsa bile created_at dönmeli
+    conn = get_db()
+    conn.execute(
+        "UPDATE users SET created_at = '2026-07-23T00:22:19+00:00', email_changed_at = NULL WHERE username = ?",
+        (username,),
+    )
+    conn.commit()
+    conn.close()
+
+    me_before = client.get("/api/user", headers=headers)
+    assert me_before.status_code == 200
+    assert me_before.json()["email_changed_at"] == "2026-07-23T00:22:19+00:00"
+
+    # Profil bilgileri güncellenince email_changed_at değişmez
+    prof_res = client.post("/api/user", headers=headers, json={"weight": 81.0, "nickname": "Demir"})
+    assert prof_res.status_code == 200
+    assert prof_res.json()["email_changed_at"] == "2026-07-23T00:22:19+00:00"
+
+    # Kullanıcı OTP ile e-posta değiştirince email_changed_at güncellenir
+    req_res = client.post("/api/user/email/request-update", headers=headers, json={
+        "new_email": "otp_updated@gmail.com",
+    })
+    assert req_res.status_code == 200
+    otp_token = req_res.json()["token"]
+    conn = get_db()
+    otp_row = conn.execute(
+        "SELECT code FROM security_verifications WHERE token = ?",
+        (otp_token,),
+    ).fetchone()
+    conn.close()
+    assert otp_row is not None
+
+    conf_res = client.post("/api/user/email/confirm-update", headers=headers, json={
+        "token": otp_token,
+        "code": otp_row["code"],
+    })
+    assert conf_res.status_code == 200
+    otp_changed_at = conf_res.json()["email_changed_at"]
+    assert otp_changed_at and otp_changed_at != "2026-07-23T00:22:19+00:00"
+
+    me_after_otp = client.get("/api/user", headers=headers)
+    assert me_after_otp.status_code == 200
+    assert me_after_otp.json()["email"] == "otp_updated@gmail.com"
+    assert me_after_otp.json()["email_changed_at"] == otp_changed_at
+
+    # Admin başka alanı ya da aynı e-postayı gönderdiğinde email_changed_at korunur
+    conn = get_db()
+    conn.execute(
+        "UPDATE users SET email_changed_at = '2026-08-01T10:00:00+00:00' WHERE id = ?",
+        (reg_user["id"],),
+    )
+    conn.commit()
+    conn.close()
+
+    admin_same = client.put("/api/admin/user", headers=admin_headers, json={
+        "user_id": reg_user["id"],
+        "nickname": "AdminNote",
+        "email": "otp_updated@gmail.com",
+    })
+    assert admin_same.status_code == 200
+    assert admin_same.json()["email_changed_at"] == "2026-08-01T10:00:00+00:00"
+
+    # Admin yeni bir e-posta yazdığında email ve email_changed_at güncellenir
+    admin_new = client.put("/api/admin/user", headers=admin_headers, json={
+        "user_id": reg_user["id"],
+        "email": "admin_updated@gmail.com",
+    })
+    assert admin_new.status_code == 200
+    assert admin_new.json()["email"] == "admin_updated@gmail.com"
+    assert admin_new.json()["email_changed_at"] != "2026-08-01T10:00:00+00:00"
+
+
+
 
 
 

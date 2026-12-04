@@ -1,6 +1,7 @@
 """Kullanıcı CRUD ve profil yönetim servisleri."""
 import json
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from typing import Union
 from fastapi import HTTPException
 
@@ -16,6 +17,7 @@ def get_user_by_username(username: str):
                COALESCE(NULLIF(u.avatar_url, ''), NULLIF(ap.avatar_url, ''), '') as avatar_url,
                u.password_hash, u.password_salt, u.role, u.is_active, u.is_admin, u.created_at, u.updated_at,
                COALESCE(u.password_changed_at, u.created_at) as password_changed_at,
+               COALESCE(u.email_changed_at, u.created_at) as email_changed_at,
                COALESCE(ap.age, u.age) as age,
                COALESCE(ap.gender, u.gender) as gender,
                COALESCE(ap.height, u.height) as height,
@@ -57,6 +59,7 @@ def get_user_by_id(user_id: int):
                COALESCE(NULLIF(u.avatar_url, ''), NULLIF(ap.avatar_url, ''), '') as avatar_url,
                u.password_hash, u.password_salt, u.role, u.is_active, u.is_admin, u.created_at, u.updated_at,
                COALESCE(u.password_changed_at, u.created_at) as password_changed_at,
+               COALESCE(u.email_changed_at, u.created_at) as email_changed_at,
                COALESCE(ap.age, u.age) as age,
                COALESCE(ap.gender, u.gender) as gender,
                COALESCE(ap.height, u.height) as height,
@@ -138,7 +141,7 @@ def create_user(username: str, password: str, email: str = ""):
     try:
         cur = conn.cursor()
         cur.execute(
-            "INSERT INTO users (username, password_hash, password_salt, role, is_active, email, password_changed_at) VALUES (?, ?, '', 'athlete', 1, ?, CURRENT_TIMESTAMP)",
+            "INSERT INTO users (username, password_hash, password_salt, role, is_active, email, password_changed_at, email_changed_at) VALUES (?, ?, '', 'athlete', 1, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
             (clean_username, h, clean_email)
         )
         new_id = getattr(cur, "lastrowid", None)
@@ -158,6 +161,158 @@ def create_user(username: str, password: str, email: str = ""):
         raise HTTPException(status_code=409, detail="Bu kullanıcı adı veya e-posta zaten kullanılıyor")
     finally:
         conn.close()
+
+
+def compute_bmi(weight_kg, height_cm) -> float | None:
+    try:
+        w = float(weight_kg) if weight_kg is not None else 0.0
+        h = float(height_cm) if height_cm is not None else 0.0
+    except (TypeError, ValueError):
+        return None
+    if w <= 0 or h <= 0:
+        return None
+    return round(w / ((h / 100.0) ** 2), 1)
+
+
+def _num_changed(a, b) -> bool:
+    if a is None and b is None:
+        return False
+    if a is None or b is None:
+        return True
+    try:
+        return abs(float(a) - float(b)) > 1e-6
+    except (TypeError, ValueError):
+        return a != b
+
+
+def record_body_measurement_log(
+    conn,
+    user_id: int,
+    weight_kg: float,
+    height_cm: float | None = None,
+    recorded_date: str | None = None,
+):
+    date_str = str(recorded_date or "").strip() or datetime.now(timezone.utc).date().isoformat()
+    w_val = round(float(weight_kg), 2)
+    h_val = round(float(height_cm), 2) if height_cm is not None and float(height_cm) > 0 else None
+    bmi_val = compute_bmi(w_val, h_val)
+
+    existing = conn.execute(
+        "SELECT id FROM body_measurement_logs WHERE user_id = ? AND recorded_date = ?",
+        (user_id, date_str),
+    ).fetchone()
+    if existing:
+        row_id = dict(existing)["id"]
+        conn.execute(
+            """
+            UPDATE body_measurement_logs
+            SET weight_kg = ?, height_cm = ?, bmi = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (w_val, h_val, bmi_val, row_id),
+        )
+    else:
+        conn.execute(
+            """
+            INSERT INTO body_measurement_logs (user_id, recorded_date, weight_kg, height_cm, bmi)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (user_id, date_str, w_val, h_val, bmi_val),
+        )
+
+
+def list_body_measurements(user_id: int, days: int = 365) -> dict:
+    clamped_days = max(30, min(730, int(days or 365)))
+    cutoff_date = (datetime.now(timezone.utc) - timedelta(days=clamped_days)).date().isoformat()
+
+    user_info = get_user_by_id(user_id)
+    if not user_info:
+        raise HTTPException(status_code=404, detail="Kullanıcı bulunamadı")
+
+    current_weight = user_info.get("weight")
+    current_height = user_info.get("height")
+    current_bmi = compute_bmi(current_weight, current_height)
+
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            """
+            SELECT id, recorded_date, weight_kg, height_cm, bmi, updated_at
+            FROM body_measurement_logs
+            WHERE user_id = ? AND recorded_date >= ?
+            ORDER BY recorded_date ASC, id ASC
+            """,
+            (user_id, cutoff_date),
+        ).fetchall()
+        latest_row = conn.execute(
+            """
+            SELECT recorded_date, updated_at
+            FROM body_measurement_logs
+            WHERE user_id = ?
+            ORDER BY recorded_date DESC, id DESC
+            LIMIT 1
+            """,
+            (user_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    logs = []
+    for r in rows:
+        item = dict(r)
+        logs.append(
+            {
+                "id": int(item["id"]),
+                "recorded_date": str(item["recorded_date"]),
+                "weight_kg": round(float(item["weight_kg"]), 2),
+                "height_cm": (
+                    round(float(item["height_cm"]), 2)
+                    if item.get("height_cm") is not None
+                    else None
+                ),
+                "bmi": (
+                    round(float(item["bmi"]), 1)
+                    if item.get("bmi") is not None
+                    else compute_bmi(item.get("weight_kg"), item.get("height_cm") or current_height)
+                ),
+                "updated_at": str(item.get("updated_at") or item["recorded_date"]),
+            }
+        )
+
+    if latest_row is None:
+        raw_ts = str(user_info.get("updated_at") or user_info.get("created_at") or "").strip()
+        last_recorded_at = raw_ts or None
+        if current_weight is not None and float(current_weight) > 0:
+            baseline_date = (
+                raw_ts[:10]
+                if len(raw_ts) >= 10 and raw_ts[4] == "-" and raw_ts[7] == "-"
+                else datetime.now(timezone.utc).date().isoformat()
+            )
+            logs.append(
+                {
+                    "id": 0,
+                    "recorded_date": baseline_date,
+                    "weight_kg": round(float(current_weight), 2),
+                    "height_cm": (
+                        round(float(current_height), 2)
+                        if current_height is not None and float(current_height) > 0
+                        else None
+                    ),
+                    "bmi": current_bmi,
+                    "updated_at": raw_ts or baseline_date,
+                }
+            )
+    else:
+        latest_dict = dict(latest_row)
+        last_recorded_at = str(latest_dict.get("updated_at") or latest_dict.get("recorded_date"))
+
+    return {
+        "logs": logs,
+        "last_recorded_at": last_recorded_at,
+        "current_weight": round(float(current_weight), 2) if current_weight else None,
+        "current_height": round(float(current_height), 2) if current_height else None,
+        "current_bmi": current_bmi,
+    }
 
 
 def update_user_profile(data: dict, user_ref: Union[int, str]):
@@ -181,6 +336,20 @@ def update_user_profile(data: dict, user_ref: Union[int, str]):
     if is_admin:
         conn.close()
         return get_user_by_id(user_id)
+
+    prev_measure_row = conn.execute(
+        """
+        SELECT COALESCE(ap.height, u.height) as height,
+               COALESCE(ap.weight, u.weight) as weight
+        FROM users u
+        LEFT JOIN athlete_profiles ap ON u.id = ap.user_id
+        WHERE u.id = ?
+        """,
+        (user_id,),
+    ).fetchone()
+    prev_measure = dict(prev_measure_row) if prev_measure_row else {}
+    prev_height = prev_measure.get("height")
+    prev_weight = prev_measure.get("weight")
 
     fields = []
     values = []
@@ -208,6 +377,25 @@ def update_user_profile(data: dict, user_ref: Union[int, str]):
             cur.execute(f"INSERT INTO athlete_profiles (user_id, {', '.join(col_names)}) VALUES (?, {placeholders})", [user_id] + values)
         # Geriye dönük uyumluluk için users tablosunu da değişmez id üzerinden güncelle
         cur.execute(f"UPDATE users SET {', '.join(fields)}, updated_at=CURRENT_TIMESTAMP WHERE id=?", values + [user_id])
+
+        next_height = data["height"] if data.get("height") is not None else prev_height
+        next_weight = data["weight"] if data.get("weight") is not None else prev_weight
+        has_existing_log = conn.execute(
+            "SELECT 1 FROM body_measurement_logs WHERE user_id = ? LIMIT 1",
+            (user_id,),
+        ).fetchone()
+        if next_weight is not None and float(next_weight) > 0 and (
+            not has_existing_log
+            or _num_changed(prev_weight, next_weight)
+            or _num_changed(prev_height, next_height)
+        ):
+            record_body_measurement_log(
+                conn,
+                user_id,
+                float(next_weight),
+                float(next_height) if next_height is not None else None,
+            )
+
         conn.commit()
     conn.close()
     return get_user_by_id(user_id)
