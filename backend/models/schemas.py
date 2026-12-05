@@ -1,6 +1,6 @@
 """Hypertrophy-X merkezi Pydantic istek ve veri modelleri."""
 import re
-from typing import Optional, List, Any
+from typing import Optional, List, Any, Dict
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -363,4 +363,19 @@ class AIChatAppendMessagesRequest(BaseModel):
 class AIChatUpdateSessionRequest(BaseModel):
     title: Optional[str] = None
     is_pinned: Optional[bool] = None
+
+
+# ── Destek & Geri Bildirim Modelleri ──
+class SupportTicketCreateRequest(BaseModel):
+    category: str
+    message: str
+    subject: Optional[str] = ""
+    metadata: Optional[Dict[str, Any]] = None
+    attachment_data: Optional[str] = None
+    attachment_name: Optional[str] = ""
+
+
+class AdminSupportTicketUpdateRequest(BaseModel):
+    status: Optional[str] = None
+    admin_note: Optional[str] = None
 

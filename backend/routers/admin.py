@@ -30,6 +30,7 @@ from models.schemas import (
     AdminEditUser,
     AdminMigrateRequest,
     AdminSqlQuery,
+    AdminSupportTicketUpdateRequest,
     WorkoutUpdate,
 )
 from services.user_service import get_user_by_id, get_user_by_username
@@ -1099,3 +1100,44 @@ def admin_migrate_postgres_to_sqlite(data: AdminMigrateRequest = Body(...),
     _require_admin(admin)
     from services.migration_service import run_postgres_to_sqlite_migration
     return run_postgres_to_sqlite_migration(data)
+
+
+@router.get("/support-tickets")
+def admin_list_support_tickets(
+    status: Optional[str] = Query(default=None),
+    category: Optional[str] = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=200),
+    admin_user: dict = Depends(_resolve_current_user),
+):
+    """Admin: Tüm kullanıcı destek taleplerini ve hata raporlarını listele."""
+    _require_admin(admin_user)
+    from services.support_service import list_admin_support_tickets
+    return list_admin_support_tickets(status=status, category=category, limit=limit)
+
+
+@router.patch("/support-tickets/{ticket_id}")
+def admin_update_support_ticket(
+    ticket_id: int,
+    data: AdminSupportTicketUpdateRequest = Body(...),
+    admin_user: dict = Depends(_resolve_current_user),
+):
+    """Admin: Destek talebi durumunu ve admin notunu güncelle."""
+    _require_admin(admin_user)
+    from services.support_service import update_admin_support_ticket
+    updated = update_admin_support_ticket(
+        ticket_id=ticket_id,
+        status=data.status,
+        admin_note=data.admin_note,
+    )
+    return {"success": True, "ticket": updated}
+
+
+@router.delete("/support-tickets/{ticket_id}")
+def admin_delete_support_ticket(
+    ticket_id: int,
+    admin_user: dict = Depends(_resolve_current_user),
+):
+    """Admin: Destek talebini sil."""
+    _require_admin(admin_user)
+    from services.support_service import delete_admin_support_ticket
+    return delete_admin_support_ticket(ticket_id)

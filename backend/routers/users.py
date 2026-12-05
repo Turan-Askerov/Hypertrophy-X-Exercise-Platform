@@ -347,6 +347,8 @@ def delete_my_account(
         cascade_tables = (
             "password_resets",
             "security_verifications",
+            "support_tickets",
+            "body_measurement_logs",
             "athlete_profiles",
             "expert_profiles",
             "workouts",

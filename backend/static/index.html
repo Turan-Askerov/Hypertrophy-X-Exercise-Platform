@@ -29116,6 +29116,68 @@ input[type="number"].edit-input {
 
           </div>
 
+<!-- ────────────────────────────────────────────────────────────────────────── -->
+<!-- ADMIN TAB 5: DESTEK & GERİ BİLDİRİM GELEN KUTUSU                         -->
+<!-- ────────────────────────────────────────────────────────────────────────── -->
+          <div class="admin-tab-pane" id="adminPane-support">
+            <div class="admin-top-banner">
+              <div class="admin-title-wrap">
+                <div class="admin-main-title">
+                  <span>📩 Destek & Geri Bildirim Gelen Kutusu</span>
+                  <span class="admin-badge" id="adminSupportOpenBadge" style="background:rgba(192,132,252,0.16);border-color:rgba(192,132,252,0.45);color:#c084fc;">0 Açık</span>
+                </div>
+                <div class="admin-subtitle">Bize Ulaşın, Özellik İsteği ve Hata Raporu formlarından gelen tüm mesajlar, ekran görüntüleri ve admin yanıt notları</div>
+              </div>
+              <div class="admin-banner-actions">
+                <button class="btn btn-sm btn-secondary" id="adminSupportRefreshBtn" onclick="loadAdminSupportPage(true)" style="display:inline-flex;align-items:center;gap:6px;border-radius:10px;">
+                  Yenile
+                </button>
+              </div>
+            </div>
+
+            <div class="admin-overview-grid4" style="margin-bottom:16px;">
+              <div class="admin-overview-metric">
+                <div class="admin-overview-metric-label">Toplam Talep</div>
+                <div class="admin-overview-metric-value" id="supCountTotal">0</div>
+              </div>
+              <div class="admin-overview-metric">
+                <div class="admin-overview-metric-label" style="color:#fb7185;">Açık</div>
+                <div class="admin-overview-metric-value" id="supCountOpen" style="color:#fb7185;">0</div>
+              </div>
+              <div class="admin-overview-metric">
+                <div class="admin-overview-metric-label" style="color:#fbbf24;">İnceleniyor</div>
+                <div class="admin-overview-metric-value" id="supCountProgress" style="color:#fbbf24;">0</div>
+              </div>
+              <div class="admin-overview-metric">
+                <div class="admin-overview-metric-label" style="color:#34d399;">Çözüldü</div>
+                <div class="admin-overview-metric-value" id="supCountResolved" style="color:#34d399;">0</div>
+              </div>
+            </div>
+
+            <div class="admin-card" style="margin-bottom:16px;">
+              <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;">
+                <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;" id="supportStatusFilters">
+                  <span style="font-size:11px;font-weight:800;color:#64748b;margin-right:4px;">DURUM:</span>
+                  <button type="button" class="btn btn-sm btn-secondary sup-filter-btn active" data-sup-status="all" onclick="setSupportStatusFilter('all', this)">Tümü</button>
+                  <button type="button" class="btn btn-sm btn-secondary sup-filter-btn" data-sup-status="open" onclick="setSupportStatusFilter('open', this)">Açık</button>
+                  <button type="button" class="btn btn-sm btn-secondary sup-filter-btn" data-sup-status="in_progress" onclick="setSupportStatusFilter('in_progress', this)">İnceleniyor</button>
+                  <button type="button" class="btn btn-sm btn-secondary sup-filter-btn" data-sup-status="resolved" onclick="setSupportStatusFilter('resolved', this)">Çözüldü</button>
+                </div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;" id="supportCatFilters">
+                  <span style="font-size:11px;font-weight:800;color:#64748b;margin-right:4px;">KATEGORİ:</span>
+                  <button type="button" class="btn btn-sm btn-secondary sup-cat-btn active" data-sup-cat="all" onclick="setSupportCategoryFilter('all', this)">Tümü</button>
+                  <button type="button" class="btn btn-sm btn-secondary sup-cat-btn" data-sup-cat="bug_report" onclick="setSupportCategoryFilter('bug_report', this)">Hata Raporu</button>
+                  <button type="button" class="btn btn-sm btn-secondary sup-cat-btn" data-sup-cat="feature_request" onclick="setSupportCategoryFilter('feature_request', this)">Özellik İsteği</button>
+                  <button type="button" class="btn btn-sm btn-secondary sup-cat-btn" data-sup-cat="help" onclick="setSupportCategoryFilter('help', this)">Yardım</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="adminSupportList" style="display:flex;flex-direction:column;gap:12px;">
+              <div class="admin-card" style="text-align:center;color:#94a3b8;padding:28px;">Destek talepleri yükleniyor...</div>
+            </div>
+          </div>
+
         </div>
       </div>
 
@@ -30068,6 +30130,7 @@ const _pageTitles = {
   'admin-users': 'Kullanıcı Yönetimi',
   'admin-workouts': 'Seans & Antrenman Denetimi',
   'admin-diagnostics': 'Sistem & Teşhis',
+  'admin-support': 'Destek & Geri Bildirim',
   'db-management': 'Veritabanı Yönetimi',
   'db-overview': 'Veritabanı — Kontrol Paneli',
   'db-terminal': 'İnteraktif SQL Terminali',
@@ -30930,6 +30993,10 @@ function buildSidebar() {
         <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
         <span>Sistem & Teşhis</span>
       </div>
+      <div class="nav-sub-item" data-page="admin-support" onclick="navigate('admin-support',this)">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
+        <span>Destek & Talepler</span>
+      </div>
 
       <div class="nav-section-title">Veritabanı Yönetimi</div>
       <div class="nav-item" data-page="db-management" onclick="navigate('db-management',this)">
@@ -31036,6 +31103,12 @@ function buildMobileBottomNav() {
         </div>
         <span>Teşhis</span>
       </button>
+      <button class="mobile-nav-btn" data-page="admin-support" onclick="navigate('admin-support', this)" aria-label="Destek" title="Destek ve Talepler">
+        <div class="nav-icon-wrap">
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
+        </div>
+        <span>Destek</span>
+      </button>
       <button class="mobile-nav-btn" data-page="db-management" onclick="navigate('db-management', this)" aria-label="Veritabanı" title="Veritabanı Yönetimi">
         <div class="nav-icon-wrap">
           <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4"/></svg>
@@ -31104,6 +31177,7 @@ async function navigate(page, el) {
     else if (page === 'admin-users') adminSubTab = 'users';
     else if (page === 'admin-workouts') adminSubTab = 'workouts';
     else if (page === 'admin-diagnostics') adminSubTab = 'diagnostics';
+    else if (page === 'admin-support') adminSubTab = 'support';
   } else if (page === 'db-management' || page.startsWith('db-')) {
     targetDivId = 'db-management';
     if (page === 'db-management' || page === 'db-overview') dbSubTab = 'overview';
@@ -31335,6 +31409,12 @@ async function apiDelete(url, data) {
 }
 async function apiPut(url, data) {
   const res = await fetch(`${API}${url}`, { method:'PUT', headers: hxAuthHeaders(), body: JSON.stringify(data) });
+  if (res.status === 401) { doLogout(); throw new Error('Oturum süresi doldu, lütfen tekrar giriş yapın.'); }
+  if (!res.ok) { const d = await res.json().catch(()=>({})); throw new Error(d.detail || `HTTP ${res.status}`); }
+  return await res.json();
+}
+async function apiPatch(url, data) {
+  const res = await fetch(`${API}${url}`, { method:'PATCH', headers: hxAuthHeaders(), body: JSON.stringify(data) });
   if (res.status === 401) { doLogout(); throw new Error('Oturum süresi doldu, lütfen tekrar giriş yapın.'); }
   if (!res.ok) { const d = await res.json().catch(()=>({})); throw new Error(d.detail || `HTTP ${res.status}`); }
   return await res.json();
@@ -39135,7 +39215,8 @@ function switchAdminTab(tabName) {
     'overview': 'admin',
     'users': 'admin-users',
     'workouts': 'admin-workouts',
-    'diagnostics': 'admin-diagnostics'
+    'diagnostics': 'admin-diagnostics',
+    'support': 'admin-support'
   };
   const targetPage = pageMap[tabName] || 'admin';
   const expectedPath = '/' + (targetPage === 'admin' ? 'admin' : targetPage);
@@ -39157,6 +39238,8 @@ function switchAdminTab(tabName) {
   // Specific tab actions
   if (tabName === 'workouts') {
     loadAdminAuditPage();
+  } else if (tabName === 'support') {
+    loadAdminSupportPage();
   }
 }
 
@@ -48830,6 +48913,166 @@ window.openDeleteAccountModal = function() {
 // HX_EXPERT_FIXED_WEEK_SLOTS_V1
 // Önceki geliştirme aşamasından kalan geri dönüş kaldırıldı: Dashboard artık gerçek
 // uzman önerisini gösterir; eski özel program yalnız kullanıcı onu seçerse görünür.
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ADMIN: DESTEK & GERİ BİLDİRİM GELEN KUTUSU
+// ═══════════════════════════════════════════════════════════════════════════
+let _adminSupportTickets = [];
+let _supportStatusFilter = 'all';
+let _supportCategoryFilter = 'all';
+
+function _escSupportHtml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function setSupportStatusFilter(status, btn) {
+  _supportStatusFilter = status;
+  document.querySelectorAll('.sup-filter-btn').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  renderAdminSupportTickets();
+}
+
+function setSupportCategoryFilter(cat, btn) {
+  _supportCategoryFilter = cat;
+  document.querySelectorAll('.sup-cat-btn').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  renderAdminSupportTickets();
+}
+
+async function loadAdminSupportPage() {
+  const listEl = document.getElementById('adminSupportList');
+  if (listEl && !_adminSupportTickets.length) {
+    listEl.innerHTML = '<div class="admin-card" style="text-align:center;color:#94a3b8;padding:28px;">Destek talepleri yükleniyor...</div>';
+  }
+  try {
+    const res = await apiGet('/api/admin/support-tickets?limit=150');
+    _adminSupportTickets = Array.isArray(res.tickets) ? res.tickets : [];
+    const counts = res.counts || {};
+    const totalEl = document.getElementById('supCountTotal');
+    const openEl = document.getElementById('supCountOpen');
+    const progEl = document.getElementById('supCountProgress');
+    const resEl = document.getElementById('supCountResolved');
+    const badgeEl = document.getElementById('adminSupportOpenBadge');
+    if (totalEl) totalEl.textContent = String(counts.total ?? _adminSupportTickets.length);
+    if (openEl) openEl.textContent = String(counts.open ?? 0);
+    if (progEl) progEl.textContent = String(counts.in_progress ?? 0);
+    if (resEl) resEl.textContent = String(counts.resolved ?? 0);
+    if (badgeEl) badgeEl.textContent = `${counts.open ?? 0} Açık`;
+    renderAdminSupportTickets();
+  } catch (err) {
+    if (listEl) {
+      listEl.innerHTML = `<div class="admin-card" style="color:#fb7185;text-align:center;padding:24px;">Talepler yüklenemedi: ${_escSupportHtml(err.message)}</div>`;
+    }
+  }
+}
+
+function renderAdminSupportTickets() {
+  const listEl = document.getElementById('adminSupportList');
+  if (!listEl) return;
+
+  const filtered = _adminSupportTickets.filter(t => {
+    if (_supportStatusFilter !== 'all' && t.status !== _supportStatusFilter) return false;
+    if (_supportCategoryFilter !== 'all' && t.category !== _supportCategoryFilter) return false;
+    return true;
+  });
+
+  if (!filtered.length) {
+    listEl.innerHTML = '<div class="admin-card" style="text-align:center;color:#94a3b8;padding:30px;">Seçili filtreye uygun destek talebi bulunamadı.</div>';
+    return;
+  }
+
+  const catLabels = {
+    bug_report: { text: 'HATA RAPORU', color: '#fb7185', bg: 'rgba(244,63,94,0.14)' },
+    feature_request: { text: 'ÖZELLİK İSTEĞİ', color: '#fbbf24', bg: 'rgba(245,158,11,0.14)' },
+    help: { text: 'YARDIM TALEBİ', color: '#34d399', bg: 'rgba(16,185,129,0.14)' },
+  };
+  const statusLabels = {
+    open: { text: 'Açık', color: '#fb7185' },
+    in_progress: { text: 'İnceleniyor', color: '#fbbf24' },
+    resolved: { text: 'Çözüldü', color: '#34d399' },
+  };
+
+  listEl.innerHTML = filtered.map(t => {
+    const cat = catLabels[t.category] || { text: String(t.category || 'TALEP').toUpperCase(), color: '#c084fc', bg: 'rgba(139,92,246,0.14)' };
+    const st = statusLabels[t.status] || statusLabels.open;
+    const meta = (t.metadata && typeof t.metadata === 'object') ? t.metadata : {};
+    const metaBadges = Object.entries(meta)
+      .filter(([, v]) => v !== null && String(v).trim() !== '')
+      .map(([k, v]) => `<span style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);font-size:11px;color:#cbd5e1;"><strong style="color:#94a3b8;">${_escSupportHtml(k)}:</strong> ${_escSupportHtml(v)}</span>`)
+      .join('');
+
+    const hasValidImg = typeof t.attachment_data === 'string' && t.attachment_data.startsWith('data:image/');
+    const imgHtml = hasValidImg
+      ? `<div style="margin-top:10px;"><img src="${_escSupportHtml(t.attachment_data)}" alt="Ekran görüntüsü" style="max-width:240px;max-height:180px;border-radius:10px;border:1px solid rgba(255,255,255,0.12);object-fit:cover;cursor:pointer;" onclick="window.open(this.src,'_blank')" /></div>`
+      : '';
+
+    const emailLink = t.user_email
+      ? `<a href="mailto:${_escSupportHtml(t.user_email)}?subject=${encodeURIComponent('Re: Hypertrophy-X Destek #' + t.id)}" style="color:#38bdf8;text-decoration:none;font-weight:700;">${_escSupportHtml(t.user_email)}</a>`
+      : '<span style="color:#64748b;">E-posta yok</span>';
+
+    return `
+      <div class="admin-card" style="padding:16px 18px;border:1px solid rgba(255,255,255,0.08);">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span style="padding:3px 10px;border-radius:999px;font-size:10.5px;font-weight:800;background:${cat.bg};color:${cat.color};border:1px solid ${cat.color}55;">${cat.text}</span>
+            <span style="font-size:13px;font-weight:800;color:#f8fafc;">#${t.id} · @${_escSupportHtml(t.username)}</span>
+            <span style="font-size:12px;">${emailLink}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-size:11px;font-weight:700;color:${st.color};">● ${st.text}</span>
+            <span style="font-size:11px;color:#64748b;">${_escSupportHtml((t.created_at || '').replace('T', ' ').slice(0, 16))}</span>
+          </div>
+        </div>
+
+        <div style="background:rgba(8,11,20,0.65);border:1px solid rgba(255,255,255,0.06);border-radius:10px;padding:12px 14px;font-size:13.5px;color:#e2e8f0;line-height:1.55;white-space:pre-wrap;">${_escSupportHtml(t.message)}</div>
+
+        ${metaBadges ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;">${metaBadges}</div>` : ''}
+        ${imgHtml}
+
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px;padding-top:12px;border-top:1px solid rgba(255,255,255,0.06);">
+          <select id="supStatus-${t.id}" class="admin-users-input" style="width:auto;min-width:140px;padding:7px 10px;">
+            <option value="open" ${t.status === 'open' ? 'selected' : ''}>Açık</option>
+            <option value="in_progress" ${t.status === 'in_progress' ? 'selected' : ''}>İnceleniyor</option>
+            <option value="resolved" ${t.status === 'resolved' ? 'selected' : ''}>Çözüldü</option>
+          </select>
+          <input id="supNote-${t.id}" type="text" class="admin-users-input" style="flex:1;min-width:200px;padding:7px 12px;" placeholder="Yönetici notu ekle..." value="${_escSupportHtml(t.admin_note || '')}" />
+          <button type="button" class="btn btn-sm admin-users-action-neon" onclick="saveSupportTicketUpdate(${t.id})">Kaydet</button>
+          <button type="button" class="btn btn-sm admin-users-action-danger" onclick="deleteSupportTicketItem(${t.id})">Sil</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+async function saveSupportTicketUpdate(ticketId) {
+  const statusEl = document.getElementById(`supStatus-${ticketId}`);
+  const noteEl = document.getElementById(`supNote-${ticketId}`);
+  try {
+    await apiPatch(`/api/admin/support-tickets/${ticketId}`, {
+      status: statusEl ? statusEl.value : undefined,
+      admin_note: noteEl ? noteEl.value : undefined,
+    });
+    toast(`Talep #${ticketId} güncellendi`, 'success');
+    await loadAdminSupportPage();
+  } catch (err) {
+    toast(err.message || 'Güncelleme başarısız', 'error');
+  }
+}
+
+async function deleteSupportTicketItem(ticketId) {
+  try {
+    await apiDelete(`/api/admin/support-tickets/${ticketId}`);
+    toast(`Talep #${ticketId} silindi`, 'info');
+    await loadAdminSupportPage();
+  } catch (err) {
+    toast(err.message || 'Silme işlemi başarısız', 'error');
+  }
+}
 
 </script>
 <script src="https://cdn.jsdelivr.net/npm/sortablejs@latest/Sortable.min.js"></script>

@@ -70,6 +70,7 @@ from routers.exercises import router as exercises_router
 from routers.admin import router as admin_router
 from routers.progress import router as progress_router
 from routers.expert import router as expert_router
+from routers.support import router as support_router
 
 # FastAPI Uygulaması
 app = FastAPI(title="Hypertrophy-X API", version="4.0")
@@ -96,6 +97,7 @@ app.include_router(exercises_router)
 app.include_router(admin_router)
 app.include_router(progress_router)
 app.include_router(expert_router)
+app.include_router(support_router)
 
 
 # ═══════════════════════════════════════════════
@@ -122,7 +124,7 @@ def health_check():
 SPA_PAGES = {
     "dashboard", "workout", "history", "analyze", "progress",
     "nutrition", "profile", "admin", "admin-overview", "admin-users",
-    "admin-workouts", "admin-diagnostics", "custom-program", "app",
+    "admin-workouts", "admin-diagnostics", "admin-support", "custom-program", "app",
     "db-management", "db-overview", "db-terminal", "db-migration",
     "db-tables", "db-maintenance", "",
 }

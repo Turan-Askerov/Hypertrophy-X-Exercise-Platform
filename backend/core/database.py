@@ -290,6 +290,31 @@ def init_db():
 
             CREATE INDEX IF NOT EXISTS idx_body_measurement_logs_user_date
                 ON body_measurement_logs (user_id, recorded_date ASC);
+
+            CREATE TABLE IF NOT EXISTS support_tickets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                username TEXT NOT NULL DEFAULT '',
+                user_email TEXT NOT NULL DEFAULT '',
+                category TEXT NOT NULL,
+                subject TEXT NOT NULL DEFAULT '',
+                message TEXT NOT NULL,
+                metadata_json TEXT NOT NULL DEFAULT '{}',
+                attachment_data TEXT DEFAULT NULL,
+                attachment_name TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'open',
+                admin_note TEXT NOT NULL DEFAULT '',
+                email_sent INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_support_tickets_status_created
+                ON support_tickets (status, created_at DESC);
+
+            CREATE INDEX IF NOT EXISTS idx_support_tickets_user_created
+                ON support_tickets (user_id, created_at DESC);
         """)
 
         # Eski SQLite dosyaları için geriye dönük sütun eklemeleri

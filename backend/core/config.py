@@ -54,6 +54,7 @@ SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
 SMTP_USER = os.getenv("SMTP_USER", "").strip()
 SMTP_PASS = os.getenv("SMTP_PASS", "").replace(" ", "").strip()
 SMTP_FROM = os.getenv("SMTP_FROM", os.getenv("SMTP_USER", "noreply@hypertrophyx.com")).strip()
+ADMIN_SUPPORT_EMAIL = os.getenv("ADMIN_SUPPORT_EMAIL", SMTP_USER or SMTP_FROM).strip()
 
 import logging
 log = logging.getLogger("hypertrophy-x")
