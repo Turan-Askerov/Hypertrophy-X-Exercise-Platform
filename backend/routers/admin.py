@@ -1,5 +1,6 @@
 """Admin yönetim ve veritabanı API uç noktaları."""
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -10,6 +11,8 @@ from pathlib import Path
 
 from typing import Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
+
+logger = logging.getLogger(__name__)
 
 from core.config import (
     ADMIN_USERNAME,
@@ -1027,7 +1030,11 @@ def admin_vacuum_db(admin: dict = Depends(_resolve_current_user)):
             conn.close()
         except Exception as e:
             conn.close()
-            raise HTTPException(status_code=500, detail=str(e))
+            logger.exception("Veritabanı ANALYZE hatası: %s", e)
+            raise HTTPException(
+                status_code=500,
+                detail="İşlem sırasında beklenmeyen bir sunucu hatası oluştu.",
+            )
     else:
         db_path = Path(DB_PATH).resolve()
         raw_conn = sqlite3.connect(db_path, isolation_level=None)

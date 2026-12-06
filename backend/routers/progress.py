@@ -1,5 +1,6 @@
 """İlerleme, Analiz ve Dashboard API uç noktaları."""
 import json
+import logging
 from datetime import date, datetime, timedelta
 from typing import Optional
 
@@ -30,6 +31,7 @@ from services.workout_service import (
 )
 
 router = APIRouter(prefix="/api", tags=["progress"])
+logger = logging.getLogger(__name__)
 
 
 def _expert_active_program(conn, user_id: int) -> dict | None:
@@ -525,7 +527,10 @@ def save_custom_program(
                 "dashboard_preferences": preferences}
     except Exception as e:
         conn.rollback()
-        raise HTTPException(status_code=500,
-                            detail=f"Kayıt sırasında veritabanı hatası: {str(e)}")
+        logger.exception("Özel program kaydedilirken veritabanı hatası: %s", e)
+        raise HTTPException(
+            status_code=500,
+            detail="Program kaydedilirken bir sunucu hatası oluştu. Lütfen tekrar deneyin.",
+        )
     finally:
         conn.close()

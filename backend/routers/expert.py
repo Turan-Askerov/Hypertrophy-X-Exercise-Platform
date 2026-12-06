@@ -2,10 +2,13 @@
 from datetime import date, datetime, timedelta
 from typing import Optional, List
 import json
+import logging
 import secrets
 from collections import defaultdict
 
 from fastapi import APIRouter, Depends, HTTPException, Body
+
+logger = logging.getLogger(__name__)
 
 from core.database import get_db, DATABASE_BACKEND
 from core.security import _resolve_current_user
@@ -167,7 +170,7 @@ def save_expert_checkin(
     _expert_require_ready(user)
     checkin_type = str(data.checkin_type or "").strip().lower()
     if checkin_type not in {"session", "daily"}:
-        raise HTTPException(status_code=400, detail="Kontrol türü session veya daily olmalıdır.")
+        raise HTTPException(status_code=400, detail="Geçersiz kontrol türü seçildi.")
     try:
         checkin_date = _expert_date(data.checkin_date)
         session_rpe = validate_expert_score(
@@ -248,7 +251,7 @@ def save_expert_doms_reports(
         if group in seen:
             raise HTTPException(status_code=400, detail="Bir kas grubu aynı ankette yalnızca bir kez girilebilir.")
         try:
-            severity = validate_expert_score(report.severity, f"{group} DOMS", required=True)
+            severity = validate_expert_score(report.severity, f"{group} kas ağrısı", required=True)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         seen.add(group)
@@ -521,8 +524,14 @@ def reschedule_missed_expert_session(
                 split_program, data.session_id, _expert_active_doms(conn, user["id"]), recovery_score,
                 _expert_active_constraints(conn, user["id"]),
             )
-        except (TypeError, json.JSONDecodeError, ValueError) as exc:
+        except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except (TypeError, json.JSONDecodeError) as exc:
+            logger.warning("Telafi planı işlenirken veri hatası: %s", exc)
+            raise HTTPException(
+                status_code=400,
+                detail="Program verisi işlenemedi. Lütfen tekrar deneyin.",
+            ) from exc
         if "program" in source_program:
             source_program["program"] = adjusted_split
         else:

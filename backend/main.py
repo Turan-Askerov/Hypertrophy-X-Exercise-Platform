@@ -111,7 +111,8 @@ def health_check():
         conn.close()
         return {"status": "ok", "db": "ok", "version": "4.0"}
     except Exception as e:
-        return {"status": "degraded", "db": "error", "detail": str(e)}
+        log.error("Health check DB hatası: %s", e)
+        return {"status": "degraded", "db": "error"}
 
 
 # ═══════════════════════════════════════════════
@@ -148,17 +149,17 @@ def serve_static_file(filename: str):
         return FileResponse(file_path)
     if filename in SPA_PAGES:
         return FileResponse("static/index.html")
-    raise HTTPException(status_code=404, detail="Not Found")
+    raise HTTPException(status_code=404, detail="İstenen kaynak bulunamadı.")
 
 
 @app.get("/{path:path}")
 def serve_spa(path: str):
     if path.startswith("api/"):
-        raise HTTPException(status_code=405, detail="Not Found")
+        raise HTTPException(status_code=405, detail="Bu işlem desteklenmiyor.")
     first = path.split("/")[0]
     if first in SPA_PAGES:
         return FileResponse("static/index.html")
-    raise HTTPException(status_code=404, detail="Not Found")
+    raise HTTPException(status_code=404, detail="İstenen kaynak bulunamadı.")
 
 
 app.include_router(spa_router)

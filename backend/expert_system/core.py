@@ -853,7 +853,7 @@ def select_best_split(candidates: Iterable[dict[str, Any]], priority_muscles: It
     """En yüksek puanlı adayı, eşitlikte öncelikli kas frekansını koruyarak seçer."""
     scored = [score_split_candidate(candidate, priority_muscles, goal, history) for candidate in candidates or []]
     if not scored:
-        raise ValueError("Split adayı üretilemedi.")
+        raise ValueError("Seçtiğiniz gün sayısı ve tercihlere uygun program oluşturulamadı.")
     scored.sort(key=lambda item: (item["score"], sum(item["score_details"]["priority_exposure"].values()), item["name"]), reverse=True)
     best = scored[0]
     return {

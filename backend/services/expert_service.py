@@ -428,6 +428,11 @@ def expert_require_ready(user: dict) -> None:
     workouts = get_workouts_by_user(user["id"])
     state = expert_eligibility(user, len(workouts))
     if not state["ready"]:
+        state = {
+            **state,
+            "message": state.get("message")
+            or "Uzman sistem henüz kullanıma hazır değil. Önce gerekli profil ve antrenman adımlarını tamamlayın.",
+        }
         raise HTTPException(status_code=409, detail=state)
 
 

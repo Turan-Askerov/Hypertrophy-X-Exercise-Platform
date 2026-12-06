@@ -453,7 +453,7 @@ def reset_password(data: ResetPasswordRequest = Body(...)):
             conn.close()
             raise HTTPException(
                 status_code=403,
-                detail="Yönetici (admin) parolasını bu uç noktadan sıfırlayamazsınız. Yönetici parolası yalnızca .env dosyası üzerinden yönetilir.",
+                detail="Yönetici hesabı parolası bu ekrandan sıfırlanamaz.",
             )
 
     new_hash = _hash_password(new_password)
