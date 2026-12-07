@@ -40,3 +40,5 @@ services:
         sync: false
       - key: SMTP_FROM
         sync: false
+      - key: ADMIN_SUPPORT_EMAIL
+        sync: false

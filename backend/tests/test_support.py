@@ -114,3 +114,16 @@ def test_admin_support_tickets_lifecycle(client, auth_headers, admin_headers):
     )
     assert deleted.status_code == 200
     assert deleted.json()["success"] is True
+
+
+def test_get_admin_support_email_strips_quotes_and_falls_back(monkeypatch):
+    """ADMIN_SUPPORT_EMAIL tırnak/boşlukları temizlemeli, boşsa SMTP yedeğine dönmelidir."""
+    import core.config as cfg
+
+    monkeypatch.setenv("ADMIN_SUPPORT_EMAIL", '  "custom_admin@gmail.com"  ')
+    assert cfg.get_admin_support_email() == "custom_admin@gmail.com"
+
+    monkeypatch.setenv("ADMIN_SUPPORT_EMAIL", "   ")
+    expected_fallback = cfg.SMTP_USER or cfg.SMTP_FROM
+    assert cfg.get_admin_support_email() == expected_fallback
+

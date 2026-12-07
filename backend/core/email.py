@@ -8,13 +8,13 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
 from core.config import (
-    ADMIN_SUPPORT_EMAIL,
     APP_ENV,
     SMTP_FROM,
     SMTP_HOST,
     SMTP_PASS,
     SMTP_PORT,
     SMTP_USER,
+    get_admin_support_email,
 )
 
 logger = logging.getLogger("hypertrophy-x")
@@ -158,7 +158,7 @@ def send_support_ticket_email(
     clean_username = str(username or "Bilinmeyen Kullanıcı").strip()
     clean_email = str(user_email or "").strip()
     clean_message = str(message or "").strip()
-    target_email = ADMIN_SUPPORT_EMAIL or SMTP_FROM
+    target_email = get_admin_support_email() or SMTP_FROM
 
     subject = f"[{cat_label}] #{ticket_id} · @{clean_username}"
 
@@ -228,7 +228,7 @@ def send_support_ticket_email(
     )
 
     logger.info(
-        f"📩 [DESTEK TALEBİ #{ticket_id} - {cat_label}] Kullanıcı: @{clean_username} | Hedef: {target_email}"
+        f"📩 [DESTEK TALEBİ #{ticket_id} - {cat_label}] Kullanıcı: @{clean_username} | Hedef: {target_email} | Gönderen: {SMTP_FROM}"
     )
 
     if APP_ENV == "test" or not SMTP_USER or not SMTP_PASS or not target_email:

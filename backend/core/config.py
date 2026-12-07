@@ -7,7 +7,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 
 # .env yükleme
 try:
-    from dotenv import load_dotenv
+    from dotenv import dotenv_values, load_dotenv
 
     env_path = os.path.join(BACKEND_DIR, ".env")
     legacy_env_path = os.path.join(BACKEND_DIR, "admin.env")
@@ -17,7 +17,7 @@ try:
     elif requested_env != "production" and os.path.isfile(legacy_env_path):
         load_dotenv(dotenv_path=legacy_env_path, override=False)
 except ImportError:
-    pass
+    dotenv_values = None  # type: ignore[assignment]
 
 APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
 if APP_ENV not in {"development", "test", "production"}:
@@ -49,12 +49,30 @@ LOGIN_RATE_LIMIT_WINDOW_SECONDS = max(60, int(os.getenv("LOGIN_RATE_LIMIT_WINDOW
 TRUST_PROXY_HEADERS = os.getenv("TRUST_PROXY_HEADERS", "true").strip().lower() in {"1", "true", "yes"}
 BCRYPT_ROUNDS = 12
 
+def _clean_env_value(value: object) -> str:
+    """Ortam değişkeni değerindeki kenar boşlukları ve tırnak işaretlerini temizler."""
+    return str(value or "").strip().strip('"').strip("'").strip()
+
+
 SMTP_HOST = os.getenv("SMTP_HOST", "smtp.gmail.com").strip()
 SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
-SMTP_USER = os.getenv("SMTP_USER", "").strip()
+SMTP_USER = _clean_env_value(os.getenv("SMTP_USER", ""))
 SMTP_PASS = os.getenv("SMTP_PASS", "").replace(" ", "").strip()
-SMTP_FROM = os.getenv("SMTP_FROM", os.getenv("SMTP_USER", "noreply@hypertrophyx.com")).strip()
-ADMIN_SUPPORT_EMAIL = os.getenv("ADMIN_SUPPORT_EMAIL", SMTP_USER or SMTP_FROM).strip()
+SMTP_FROM = _clean_env_value(os.getenv("SMTP_FROM", "")) or SMTP_USER or "noreply@hypertrophyx.com"
+ADMIN_SUPPORT_EMAIL = _clean_env_value(os.getenv("ADMIN_SUPPORT_EMAIL", "")) or SMTP_USER or SMTP_FROM
+
+
+def get_admin_support_email() -> str:
+    """Admin destek e-posta adresini canlı (.env / ortam) olarak döndürür."""
+    fallback = SMTP_USER or SMTP_FROM
+    if not IS_PRODUCTION and APP_ENV != "test" and dotenv_values is not None:
+        env_file = os.path.join(BACKEND_DIR, ".env")
+        if os.path.isfile(env_file):
+            fresh = _clean_env_value(dotenv_values(env_file).get("ADMIN_SUPPORT_EMAIL"))
+            if fresh:
+                return fresh
+    env_val = _clean_env_value(os.getenv("ADMIN_SUPPORT_EMAIL", ""))
+    return env_val or fallback
 
 import logging
 log = logging.getLogger("hypertrophy-x")
