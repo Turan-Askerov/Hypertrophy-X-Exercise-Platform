@@ -208,9 +208,21 @@ POSTGRES_SCHEMA_STATEMENTS = (
         memory_enabled INTEGER NOT NULL DEFAULT 1,
         personal_profile_notes TEXT NOT NULL DEFAULT '',
         coach_instructions TEXT NOT NULL DEFAULT '',
+        explanation_level TEXT NOT NULL DEFAULT 'simple',
+        coach_tone TEXT NOT NULL DEFAULT 'supportive',
+        athlete_profile_json TEXT NOT NULL DEFAULT '{}',
+        analysis_range TEXT NOT NULL DEFAULT '3months',
+        include_health INTEGER NOT NULL DEFAULT 1,
+        include_nutrition INTEGER NOT NULL DEFAULT 1,
         updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
     )
     """,
+    "ALTER TABLE ai_coach_memory_settings ADD COLUMN IF NOT EXISTS explanation_level TEXT NOT NULL DEFAULT 'simple'",
+    "ALTER TABLE ai_coach_memory_settings ADD COLUMN IF NOT EXISTS coach_tone TEXT NOT NULL DEFAULT 'supportive'",
+    "ALTER TABLE ai_coach_memory_settings ADD COLUMN IF NOT EXISTS athlete_profile_json TEXT NOT NULL DEFAULT '{}'",
+    "ALTER TABLE ai_coach_memory_settings ADD COLUMN IF NOT EXISTS analysis_range TEXT NOT NULL DEFAULT '3months'",
+    "ALTER TABLE ai_coach_memory_settings ADD COLUMN IF NOT EXISTS include_health INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE ai_coach_memory_settings ADD COLUMN IF NOT EXISTS include_nutrition INTEGER NOT NULL DEFAULT 1",
     """
     CREATE TABLE IF NOT EXISTS ai_coach_memories (
         id TEXT PRIMARY KEY,

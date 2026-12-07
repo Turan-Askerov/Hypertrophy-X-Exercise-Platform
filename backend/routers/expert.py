@@ -1513,10 +1513,76 @@ def _serialize_memory_row(row) -> dict:
     }
 
 
+_EXPLANATION_LEVELS = {"simple", "balanced", "technical"}
+_COACH_TONES = {"supportive", "concise", "disciplined"}
+_ANALYSIS_RANGES = {"3months", "yearly", "all"}
+
+
+def _normalize_analysis_range(val: Optional[str]) -> str:
+    clean = str(val or "").strip().lower()
+    return clean if clean in _ANALYSIS_RANGES else "3months"
+
+
+def _normalize_explanation_level(val: Optional[str]) -> str:
+    clean = str(val or "").strip().lower()
+    return clean if clean in _EXPLANATION_LEVELS else "simple"
+
+
+def _normalize_coach_tone(val: Optional[str]) -> str:
+    clean = str(val or "").strip().lower()
+    if clean in _COACH_TONES:
+        return clean
+    if clean == "strict":
+        return "disciplined"
+    if clean == "scientific":
+        return "supportive"
+    return "supportive"
+
+
+def _default_athlete_profile() -> dict:
+    return {
+        "training_time": "",
+        "session_duration": "",
+        "sleep_tempo": "",
+        "training_styles": [],
+    }
+
+
+def _normalize_athlete_profile(raw) -> dict:
+    if raw is None or raw == "":
+        return _default_athlete_profile()
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception:
+            return _default_athlete_profile()
+    if not isinstance(raw, dict):
+        return _default_athlete_profile()
+    styles_raw = raw.get("training_styles")
+    styles: list[str] = []
+    if isinstance(styles_raw, list):
+        seen = set()
+        for item in styles_raw:
+            clean = str(item or "").strip()[:48]
+            if clean and clean not in seen:
+                seen.add(clean)
+                styles.append(clean)
+            if len(styles) >= 8:
+                break
+    return {
+        "training_time": str(raw.get("training_time") or "").strip()[:48],
+        "session_duration": str(raw.get("session_duration") or "").strip()[:48],
+        "sleep_tempo": str(raw.get("sleep_tempo") or "").strip()[:48],
+        "training_styles": styles,
+    }
+
+
 def _load_memory_settings(conn, user_id: int) -> dict:
     row = conn.execute(
         """
-        SELECT memory_enabled, personal_profile_notes, coach_instructions, updated_at
+        SELECT memory_enabled, personal_profile_notes, coach_instructions,
+               explanation_level, coach_tone, athlete_profile_json,
+               analysis_range, include_health, include_nutrition, updated_at
         FROM ai_coach_memory_settings
         WHERE user_id = ?
         """,
@@ -1527,12 +1593,24 @@ def _load_memory_settings(conn, user_id: int) -> dict:
             "memory_enabled": True,
             "personal_profile_notes": "",
             "coach_instructions": "",
+            "explanation_level": "simple",
+            "coach_tone": "supportive",
+            "athlete_profile": _default_athlete_profile(),
+            "analysis_range": "3months",
+            "include_health": True,
+            "include_nutrition": True,
             "updated_at": "",
         }
     return {
         "memory_enabled": bool(row["memory_enabled"]),
         "personal_profile_notes": str(row["personal_profile_notes"] or ""),
         "coach_instructions": str(row["coach_instructions"] or ""),
+        "explanation_level": _normalize_explanation_level(row["explanation_level"]),
+        "coach_tone": _normalize_coach_tone(row["coach_tone"]),
+        "athlete_profile": _normalize_athlete_profile(row["athlete_profile_json"]),
+        "analysis_range": _normalize_analysis_range(row["analysis_range"]),
+        "include_health": True if row["include_health"] is None else bool(row["include_health"]),
+        "include_nutrition": True if row["include_nutrition"] is None else bool(row["include_nutrition"]),
         "updated_at": _iso_str(row["updated_at"]),
     }
 
@@ -1633,6 +1711,37 @@ def update_ai_memory_settings(
             if data.coach_instructions is not None
             else current["coach_instructions"]
         )
+        next_exp = (
+            _normalize_explanation_level(data.explanation_level)
+            if data.explanation_level is not None
+            else current["explanation_level"]
+        )
+        next_tone = (
+            _normalize_coach_tone(data.coach_tone)
+            if data.coach_tone is not None
+            else current["coach_tone"]
+        )
+        next_athlete_profile = (
+            _normalize_athlete_profile(data.athlete_profile)
+            if data.athlete_profile is not None
+            else current["athlete_profile"]
+        )
+        next_analysis_range = (
+            _normalize_analysis_range(data.analysis_range)
+            if data.analysis_range is not None
+            else current["analysis_range"]
+        )
+        next_include_health = (
+            bool(data.include_health)
+            if data.include_health is not None
+            else current["include_health"]
+        )
+        next_include_nutrition = (
+            bool(data.include_nutrition)
+            if data.include_nutrition is not None
+            else current["include_nutrition"]
+        )
+        athlete_json = json.dumps(next_athlete_profile, ensure_ascii=False)
 
         exists = conn.execute(
             "SELECT user_id FROM ai_coach_memory_settings WHERE user_id = ?",
@@ -1642,19 +1751,47 @@ def update_ai_memory_settings(
             conn.execute(
                 """
                 UPDATE ai_coach_memory_settings
-                SET memory_enabled = ?, personal_profile_notes = ?, coach_instructions = ?, updated_at = ?
+                SET memory_enabled = ?, personal_profile_notes = ?, coach_instructions = ?,
+                    explanation_level = ?, coach_tone = ?, athlete_profile_json = ?,
+                    analysis_range = ?, include_health = ?, include_nutrition = ?, updated_at = ?
                 WHERE user_id = ?
                 """,
-                (1 if next_enabled else 0, next_profile, next_instructions, now_iso, user["id"]),
+                (
+                    1 if next_enabled else 0,
+                    next_profile,
+                    next_instructions,
+                    next_exp,
+                    next_tone,
+                    athlete_json,
+                    next_analysis_range,
+                    1 if next_include_health else 0,
+                    1 if next_include_nutrition else 0,
+                    now_iso,
+                    user["id"],
+                ),
             )
         else:
             conn.execute(
                 """
                 INSERT INTO ai_coach_memory_settings
-                    (user_id, memory_enabled, personal_profile_notes, coach_instructions, updated_at)
-                VALUES (?, ?, ?, ?, ?)
+                    (user_id, memory_enabled, personal_profile_notes, coach_instructions,
+                     explanation_level, coach_tone, athlete_profile_json,
+                     analysis_range, include_health, include_nutrition, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (user["id"], 1 if next_enabled else 0, next_profile, next_instructions, now_iso),
+                (
+                    user["id"],
+                    1 if next_enabled else 0,
+                    next_profile,
+                    next_instructions,
+                    next_exp,
+                    next_tone,
+                    athlete_json,
+                    next_analysis_range,
+                    1 if next_include_health else 0,
+                    1 if next_include_nutrition else 0,
+                    now_iso,
+                ),
             )
         conn.commit()
         updated = _load_memory_settings(conn, user["id"])

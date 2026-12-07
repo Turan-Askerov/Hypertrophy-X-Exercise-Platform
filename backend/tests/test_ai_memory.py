@@ -25,16 +25,27 @@ def _register_other_user(client) -> dict:
 
 
 def test_ai_memory_settings_crud_sync_conflict_and_isolation(client, auth_headers):
-    # 1. Başlangıçta hafıza açık, liste boş olmalı
+    # 1. Başlangıçta hafıza açık, liste boş olmalı; anlatım dili sade, tavır destekleyici olmalı
     init_res = client.get("/api/expert-data/ai-memory", headers=auth_headers)
     assert init_res.status_code == 200
     init_data = init_res.json()
     assert init_data["settings"]["memory_enabled"] is True
     assert init_data["settings"]["personal_profile_notes"] == ""
     assert init_data["settings"]["coach_instructions"] == ""
+    assert init_data["settings"]["explanation_level"] == "simple"
+    assert init_data["settings"]["coach_tone"] == "supportive"
+    assert init_data["settings"]["analysis_range"] == "3months"
+    assert init_data["settings"]["include_health"] is True
+    assert init_data["settings"]["include_nutrition"] is True
+    assert init_data["settings"]["athlete_profile"] == {
+        "training_time": "",
+        "session_duration": "",
+        "sleep_tempo": "",
+        "training_styles": [],
+    }
     assert init_data["memories"] == []
 
-    # 2. Kişisel profil notu ve özel koç talimatlarını kaydet
+    # 2. Kişisel profil notu, özel koç talimatları, koç üslubu, veri/aralık tercihleri ve sporcu kartını kaydet
     put_res = client.put(
         "/api/expert-data/ai-memory/settings",
         headers=auth_headers,
@@ -42,11 +53,39 @@ def test_ai_memory_settings_crud_sync_conflict_and_isolation(client, auth_header
             "memory_enabled": True,
             "personal_profile_notes": "Sabah 07:00 antrenman, maksimum 55 dk.",
             "coach_instructions": "Önce kısa özet ver sonra tablo çıkar.",
+            "explanation_level": "balanced",
+            "coach_tone": "disciplined",
+            "analysis_range": "yearly",
+            "include_health": False,
+            "include_nutrition": False,
+            "athlete_profile": {
+                "training_time": "Sabah",
+                "session_duration": "60 dk",
+                "sleep_tempo": "Düzenli (7-9 sa)",
+                "training_styles": ["Dengeli (8-12)", "Serbest Ağırlık"],
+            },
         },
     )
     assert put_res.status_code == 200
-    assert put_res.json()["settings"]["personal_profile_notes"] == "Sabah 07:00 antrenman, maksimum 55 dk."
-    assert put_res.json()["settings"]["coach_instructions"] == "Önce kısa özet ver sonra tablo çıkar."
+    saved_settings = put_res.json()["settings"]
+    assert saved_settings["personal_profile_notes"] == "Sabah 07:00 antrenman, maksimum 55 dk."
+    assert saved_settings["coach_instructions"] == "Önce kısa özet ver sonra tablo çıkar."
+    assert saved_settings["explanation_level"] == "balanced"
+    assert saved_settings["coach_tone"] == "disciplined"
+    assert saved_settings["analysis_range"] == "yearly"
+    assert saved_settings["include_health"] is False
+    assert saved_settings["include_nutrition"] is False
+    assert saved_settings["athlete_profile"]["training_time"] == "Sabah"
+    assert saved_settings["athlete_profile"]["training_styles"] == ["Dengeli (8-12)", "Serbest Ağırlık"]
+
+    # Sonraki GET isteğinde kalıcı olarak korunmalı
+    get_after_put = client.get("/api/expert-data/ai-memory", headers=auth_headers).json()["settings"]
+    assert get_after_put["explanation_level"] == "balanced"
+    assert get_after_put["coach_tone"] == "disciplined"
+    assert get_after_put["analysis_range"] == "yearly"
+    assert get_after_put["include_health"] is False
+    assert get_after_put["include_nutrition"] is False
+    assert get_after_put["athlete_profile"]["session_duration"] == "60 dk"
 
     # 3. Manuel hafıza kaydı ekle ve düzenle
     create_res = client.post(

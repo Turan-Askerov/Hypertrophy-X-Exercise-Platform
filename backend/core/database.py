@@ -280,6 +280,12 @@ def init_db():
                 memory_enabled INTEGER NOT NULL DEFAULT 1,
                 personal_profile_notes TEXT NOT NULL DEFAULT '',
                 coach_instructions TEXT NOT NULL DEFAULT '',
+                explanation_level TEXT NOT NULL DEFAULT 'simple',
+                coach_tone TEXT NOT NULL DEFAULT 'supportive',
+                athlete_profile_json TEXT NOT NULL DEFAULT '{}',
+                analysis_range TEXT NOT NULL DEFAULT '3months',
+                include_health INTEGER NOT NULL DEFAULT 1,
+                include_nutrition INTEGER NOT NULL DEFAULT 1,
                 updated_at TEXT NOT NULL DEFAULT (datetime('now')),
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
@@ -371,6 +377,12 @@ def init_db():
             "ALTER TABLE expert_profiles ADD COLUMN rpe_checkins_json TEXT NOT NULL DEFAULT '[]'",
             "ALTER TABLE password_resets ADD COLUMN failed_attempts INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE ai_chat_sessions ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE ai_coach_memory_settings ADD COLUMN explanation_level TEXT NOT NULL DEFAULT 'simple'",
+            "ALTER TABLE ai_coach_memory_settings ADD COLUMN coach_tone TEXT NOT NULL DEFAULT 'supportive'",
+            "ALTER TABLE ai_coach_memory_settings ADD COLUMN athlete_profile_json TEXT NOT NULL DEFAULT '{}'",
+            "ALTER TABLE ai_coach_memory_settings ADD COLUMN analysis_range TEXT NOT NULL DEFAULT '3months'",
+            "ALTER TABLE ai_coach_memory_settings ADD COLUMN include_health INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE ai_coach_memory_settings ADD COLUMN include_nutrition INTEGER NOT NULL DEFAULT 1",
         ):
             try:
                 cur.execute(statement)

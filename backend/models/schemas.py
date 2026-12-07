@@ -370,6 +370,12 @@ class AIMemorySettingsUpdateRequest(BaseModel):
     memory_enabled: Optional[bool] = None
     personal_profile_notes: Optional[str] = None
     coach_instructions: Optional[str] = None
+    explanation_level: Optional[str] = None
+    coach_tone: Optional[str] = None
+    athlete_profile: Optional[Dict[str, Any]] = None
+    analysis_range: Optional[str] = None
+    include_health: Optional[bool] = None
+    include_nutrition: Optional[bool] = None
 
 
 class AIMemoryItemCreateRequest(BaseModel):
