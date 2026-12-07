@@ -365,6 +365,47 @@ class AIChatUpdateSessionRequest(BaseModel):
     is_pinned: Optional[bool] = None
 
 
+# ── AI Koç Hafıza & Kişisel Zeka Modelleri ──
+class AIMemorySettingsUpdateRequest(BaseModel):
+    memory_enabled: Optional[bool] = None
+    personal_profile_notes: Optional[str] = None
+    coach_instructions: Optional[str] = None
+
+
+class AIMemoryItemCreateRequest(BaseModel):
+    category: str = "preference"
+    summary: str
+    exercise_name: Optional[str] = ""
+    muscle_group: Optional[str] = ""
+    effective_from: Optional[str] = ""
+    source: Optional[str] = "manual"
+    source_session_id: Optional[str] = None
+
+
+class AIMemoryItemUpdateRequest(BaseModel):
+    category: Optional[str] = None
+    summary: Optional[str] = None
+    exercise_name: Optional[str] = None
+    muscle_group: Optional[str] = None
+    effective_from: Optional[str] = None
+    status: Optional[str] = None
+
+
+class AIMemorySyncOperationInput(BaseModel):
+    action: str = "upsert"
+    category: str = "preference"
+    summary: Optional[str] = ""
+    exercise_name: Optional[str] = ""
+    muscle_group: Optional[str] = ""
+    effective_from: Optional[str] = ""
+    target_id: Optional[str] = None
+
+
+class AIMemorySyncRequest(BaseModel):
+    session_id: Optional[str] = None
+    operations: List[AIMemorySyncOperationInput] = Field(default_factory=list)
+
+
 # ── Destek & Geri Bildirim Modelleri ──
 class SupportTicketCreateRequest(BaseModel):
     category: str

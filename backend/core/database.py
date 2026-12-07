@@ -275,6 +275,34 @@ def init_db():
             CREATE INDEX IF NOT EXISTS idx_ai_chat_messages_session_id
                 ON ai_chat_messages (session_id, id ASC);
 
+            CREATE TABLE IF NOT EXISTS ai_coach_memory_settings (
+                user_id INTEGER PRIMARY KEY,
+                memory_enabled INTEGER NOT NULL DEFAULT 1,
+                personal_profile_notes TEXT NOT NULL DEFAULT '',
+                coach_instructions TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS ai_coach_memories (
+                id TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                category TEXT NOT NULL DEFAULT 'preference',
+                exercise_name TEXT NOT NULL DEFAULT '',
+                muscle_group TEXT NOT NULL DEFAULT '',
+                summary TEXT NOT NULL,
+                effective_from TEXT NOT NULL DEFAULT '',
+                source TEXT NOT NULL DEFAULT 'auto',
+                source_session_id TEXT DEFAULT NULL,
+                status TEXT NOT NULL DEFAULT 'active',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_ai_coach_memories_user_status
+                ON ai_coach_memories (user_id, status, updated_at DESC);
+
             CREATE TABLE IF NOT EXISTS body_measurement_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL,

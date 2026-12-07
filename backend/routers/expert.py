@@ -1,8 +1,9 @@
 """Uzman Sistemi ve Veri Toplama Uç Noktaları."""
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional, List
 import json
 import logging
+import re
 import secrets
 from collections import defaultdict
 
@@ -63,6 +64,10 @@ from models.schemas import (
     ExpertMovementPreferencesRequest,
     AIChatAppendMessagesRequest,
     AIChatUpdateSessionRequest,
+    AIMemorySettingsUpdateRequest,
+    AIMemoryItemCreateRequest,
+    AIMemoryItemUpdateRequest,
+    AIMemorySyncRequest,
 )
 
 router = APIRouter(tags=["expert"])
@@ -1457,3 +1462,586 @@ def delete_ai_chat_session(session_id: str, user: dict = Depends(_resolve_curren
     finally:
         conn.close()
     return {"success": True, "deleted_id": clean_id}
+
+
+# ═══════════════════════════════════════════════
+# BİLİMSEL ANALİZ — AI KOÇ HAFIZASI & KİŞİSEL ZEKA (2 TABLO)
+# ═══════════════════════════════════════════════
+AI_MEMORY_CATEGORIES = {
+    "form_reset",
+    "technique_note",
+    "preference",
+    "recovery_pattern",
+    "injury_context",
+    "equipment_note",
+}
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _normalize_memory_key(text: Optional[str]) -> str:
+    raw = str(text or "").strip().casefold()
+    return re.sub(r"\s+", " ", raw)
+
+
+def _normalize_memory_category(category: Optional[str]) -> str:
+    clean = str(category or "").strip()
+    return clean if clean in AI_MEMORY_CATEGORIES else "preference"
+
+
+def _normalize_effective_from(value: Optional[str], category: str) -> str:
+    clean = str(value or "").strip()[:10]
+    if _ISO_DATE_RE.match(clean):
+        return clean
+    if category == "form_reset":
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    return ""
+
+
+def _serialize_memory_row(row) -> dict:
+    return {
+        "id": str(row["id"]),
+        "category": str(row["category"] or "preference"),
+        "exercise_name": str(row["exercise_name"] or ""),
+        "muscle_group": str(row["muscle_group"] or ""),
+        "summary": str(row["summary"] or ""),
+        "effective_from": str(row["effective_from"] or ""),
+        "source": "manual" if str(row["source"]) == "manual" else "auto",
+        "source_session_id": str(row["source_session_id"]) if row["source_session_id"] else None,
+        "status": "archived" if str(row["status"]) == "archived" else "active",
+        "created_at": _iso_str(row["created_at"]),
+        "updated_at": _iso_str(row["updated_at"]),
+    }
+
+
+def _load_memory_settings(conn, user_id: int) -> dict:
+    row = conn.execute(
+        """
+        SELECT memory_enabled, personal_profile_notes, coach_instructions, updated_at
+        FROM ai_coach_memory_settings
+        WHERE user_id = ?
+        """,
+        (user_id,),
+    ).fetchone()
+    if not row:
+        return {
+            "memory_enabled": True,
+            "personal_profile_notes": "",
+            "coach_instructions": "",
+            "updated_at": "",
+        }
+    return {
+        "memory_enabled": bool(row["memory_enabled"]),
+        "personal_profile_notes": str(row["personal_profile_notes"] or ""),
+        "coach_instructions": str(row["coach_instructions"] or ""),
+        "updated_at": _iso_str(row["updated_at"]),
+    }
+
+
+def _list_active_memories(conn, user_id: int, limit: int = 60) -> list[dict]:
+    rows = conn.execute(
+        """
+        SELECT id, category, exercise_name, muscle_group, summary, effective_from,
+               source, source_session_id, status, created_at, updated_at
+        FROM ai_coach_memories
+        WHERE user_id = ? AND status = 'active'
+        ORDER BY updated_at DESC, created_at DESC
+        LIMIT ?
+        """,
+        (user_id, limit),
+    ).fetchall()
+    return [_serialize_memory_row(r) for r in rows]
+
+
+def _find_conflicting_memory_id(
+    conn,
+    user_id: int,
+    category: str,
+    exercise_name: str,
+    muscle_group: str,
+    summary: str,
+) -> Optional[str]:
+    norm_ex = _normalize_memory_key(exercise_name)
+    norm_mg = _normalize_memory_key(muscle_group)
+    norm_sum = _normalize_memory_key(summary)
+
+    rows = conn.execute(
+        """
+        SELECT id, category, exercise_name, muscle_group, summary
+        FROM ai_coach_memories
+        WHERE user_id = ? AND status = 'active'
+        ORDER BY updated_at DESC
+        """,
+        (user_id,),
+    ).fetchall()
+
+    for row in rows:
+        row_cat = str(row["category"] or "preference")
+        if row_cat == category and norm_ex and _normalize_memory_key(row["exercise_name"]) == norm_ex:
+            return str(row["id"])
+
+    if not norm_ex and norm_mg and category in {"recovery_pattern", "injury_context"}:
+        for row in rows:
+            if (
+                str(row["category"] or "") == category
+                and not _normalize_memory_key(row["exercise_name"])
+                and _normalize_memory_key(row["muscle_group"]) == norm_mg
+            ):
+                return str(row["id"])
+
+    if norm_sum:
+        for row in rows:
+            if _normalize_memory_key(row["summary"]) == norm_sum:
+                return str(row["id"])
+
+    return None
+
+
+@router.get("/api/expert-data/ai-memory")
+def get_ai_memory_state(user: dict = Depends(_resolve_current_user)):
+    """Kullanıcının Kişisel Zeka ayarlarını ve aktif AI Koç hafıza kayıtlarını döndürür."""
+    conn = get_db()
+    try:
+        settings = _load_memory_settings(conn, user["id"])
+        memories = _list_active_memories(conn, user["id"], limit=60)
+    finally:
+        conn.close()
+    return {"success": True, "settings": settings, "memories": memories}
+
+
+@router.put("/api/expert-data/ai-memory/settings")
+def update_ai_memory_settings(
+    data: AIMemorySettingsUpdateRequest = Body(...),
+    user: dict = Depends(_resolve_current_user),
+):
+    """Hafıza anahtarı, kişisel sporcu notları ve özel koç talimatlarını kaydeder."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    conn = get_db()
+    try:
+        current = _load_memory_settings(conn, user["id"])
+        next_enabled = (
+            bool(data.memory_enabled)
+            if data.memory_enabled is not None
+            else current["memory_enabled"]
+        )
+        next_profile = (
+            str(data.personal_profile_notes).strip()[:1200]
+            if data.personal_profile_notes is not None
+            else current["personal_profile_notes"]
+        )
+        next_instructions = (
+            str(data.coach_instructions).strip()[:1200]
+            if data.coach_instructions is not None
+            else current["coach_instructions"]
+        )
+
+        exists = conn.execute(
+            "SELECT user_id FROM ai_coach_memory_settings WHERE user_id = ?",
+            (user["id"],),
+        ).fetchone()
+        if exists:
+            conn.execute(
+                """
+                UPDATE ai_coach_memory_settings
+                SET memory_enabled = ?, personal_profile_notes = ?, coach_instructions = ?, updated_at = ?
+                WHERE user_id = ?
+                """,
+                (1 if next_enabled else 0, next_profile, next_instructions, now_iso, user["id"]),
+            )
+        else:
+            conn.execute(
+                """
+                INSERT INTO ai_coach_memory_settings
+                    (user_id, memory_enabled, personal_profile_notes, coach_instructions, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (user["id"], 1 if next_enabled else 0, next_profile, next_instructions, now_iso),
+            )
+        conn.commit()
+        updated = _load_memory_settings(conn, user["id"])
+    finally:
+        conn.close()
+    return {"success": True, "settings": updated}
+
+
+@router.post("/api/expert-data/ai-memory/items")
+def create_ai_memory_item(
+    data: AIMemoryItemCreateRequest = Body(...),
+    user: dict = Depends(_resolve_current_user),
+):
+    """Manuel veya programatik yeni AI koç hafıza kaydı ekler (çakışan kayıt varsa günceller)."""
+    summary = str(data.summary or "").strip()[:400]
+    if not summary:
+        raise HTTPException(status_code=400, detail="Hafıza özeti boş olamaz.")
+
+    category = _normalize_memory_category(data.category)
+    exercise_name = str(data.exercise_name or "").strip()[:100]
+    muscle_group = str(data.muscle_group or "").strip()[:80]
+    effective_from = _normalize_effective_from(data.effective_from, category)
+    source = "auto" if str(data.source or "").strip() == "auto" else "manual"
+    source_session_id = str(data.source_session_id).strip()[:120] if data.source_session_id else None
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    conn = get_db()
+    try:
+        conflict_id = _find_conflicting_memory_id(
+            conn, user["id"], category, exercise_name, muscle_group, summary
+        )
+        if conflict_id:
+            target_id = conflict_id
+            conn.execute(
+                """
+                UPDATE ai_coach_memories
+                SET category = ?, exercise_name = ?, muscle_group = ?, summary = ?,
+                    effective_from = ?, source = ?, source_session_id = ?, status = 'active',
+                    updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (
+                    category,
+                    exercise_name,
+                    muscle_group,
+                    summary,
+                    effective_from,
+                    source,
+                    source_session_id,
+                    now_iso,
+                    target_id,
+                    user["id"],
+                ),
+            )
+        else:
+            target_id = f"mem-{secrets.token_hex(6)}"
+            conn.execute(
+                """
+                INSERT INTO ai_coach_memories
+                    (id, user_id, category, exercise_name, muscle_group, summary, effective_from,
+                     source, source_session_id, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
+                """,
+                (
+                    target_id,
+                    user["id"],
+                    category,
+                    exercise_name,
+                    muscle_group,
+                    summary,
+                    effective_from,
+                    source,
+                    source_session_id,
+                    now_iso,
+                    now_iso,
+                ),
+            )
+        conn.commit()
+        row = conn.execute(
+            """
+            SELECT id, category, exercise_name, muscle_group, summary, effective_from,
+                   source, source_session_id, status, created_at, updated_at
+            FROM ai_coach_memories
+            WHERE id = ? AND user_id = ?
+            """,
+            (target_id, user["id"]),
+        ).fetchone()
+        memory = _serialize_memory_row(row)
+    finally:
+        conn.close()
+    return {"success": True, "memory": memory}
+
+
+@router.patch("/api/expert-data/ai-memory/items/{memory_id}")
+def update_ai_memory_item(
+    memory_id: str,
+    data: AIMemoryItemUpdateRequest = Body(...),
+    user: dict = Depends(_resolve_current_user),
+):
+    """Mevcut AI koç hafıza kaydını düzenler veya arşivler."""
+    clean_id = str(memory_id or "").strip()
+    if not clean_id:
+        raise HTTPException(status_code=400, detail="Geçersiz hafıza kimliği.")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    conn = get_db()
+    try:
+        existing = conn.execute(
+            """
+            SELECT id, category, exercise_name, muscle_group, summary, effective_from,
+                   source, source_session_id, status, created_at, updated_at
+            FROM ai_coach_memories
+            WHERE id = ? AND user_id = ?
+            """,
+            (clean_id, user["id"]),
+        ).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Hafıza kaydı bulunamadı.")
+
+        next_category = (
+            _normalize_memory_category(data.category)
+            if data.category is not None
+            else str(existing["category"] or "preference")
+        )
+        next_summary = (
+            str(data.summary).strip()[:400]
+            if data.summary is not None
+            else str(existing["summary"] or "")
+        )
+        if not next_summary:
+            raise HTTPException(status_code=400, detail="Hafıza özeti boş olamaz.")
+
+        next_ex = (
+            str(data.exercise_name).strip()[:100]
+            if data.exercise_name is not None
+            else str(existing["exercise_name"] or "")
+        )
+        next_mg = (
+            str(data.muscle_group).strip()[:80]
+            if data.muscle_group is not None
+            else str(existing["muscle_group"] or "")
+        )
+        next_eff = (
+            (str(data.effective_from).strip()[:10] if _ISO_DATE_RE.match(str(data.effective_from).strip()[:10]) else "")
+            if data.effective_from is not None
+            else str(existing["effective_from"] or "")
+        )
+        if data.status is not None:
+            next_status = "archived" if str(data.status).strip() == "archived" else "active"
+        else:
+            next_status = str(existing["status"] or "active")
+
+        conn.execute(
+            """
+            UPDATE ai_coach_memories
+            SET category = ?, exercise_name = ?, muscle_group = ?, summary = ?,
+                effective_from = ?, status = ?, updated_at = ?
+            WHERE id = ? AND user_id = ?
+            """,
+            (
+                next_category,
+                next_ex,
+                next_mg,
+                next_summary,
+                next_eff,
+                next_status,
+                now_iso,
+                clean_id,
+                user["id"],
+            ),
+        )
+        conn.commit()
+        updated_row = conn.execute(
+            """
+            SELECT id, category, exercise_name, muscle_group, summary, effective_from,
+                   source, source_session_id, status, created_at, updated_at
+            FROM ai_coach_memories
+            WHERE id = ? AND user_id = ?
+            """,
+            (clean_id, user["id"]),
+        ).fetchone()
+        memory = _serialize_memory_row(updated_row)
+    finally:
+        conn.close()
+    return {"success": True, "memory": memory}
+
+
+@router.delete("/api/expert-data/ai-memory/items/{memory_id}")
+def delete_ai_memory_item(memory_id: str, user: dict = Depends(_resolve_current_user)):
+    """Kullanıcıya ait tek bir hafıza kaydını siler."""
+    clean_id = str(memory_id or "").strip()
+    if not clean_id:
+        raise HTTPException(status_code=400, detail="Geçersiz hafıza kimliği.")
+
+    conn = get_db()
+    try:
+        existing = conn.execute(
+            "SELECT id FROM ai_coach_memories WHERE id = ? AND user_id = ?",
+            (clean_id, user["id"]),
+        ).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Hafıza kaydı bulunamadı.")
+        conn.execute(
+            "DELETE FROM ai_coach_memories WHERE id = ? AND user_id = ?",
+            (clean_id, user["id"]),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return {"success": True, "deleted_id": clean_id}
+
+
+@router.delete("/api/expert-data/ai-memory/items")
+def clear_ai_memory_items(user: dict = Depends(_resolve_current_user)):
+    """Kullanıcının tüm AI koç hafıza kayıtlarını temizler."""
+    conn = get_db()
+    try:
+        count_row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM ai_coach_memories WHERE user_id = ?",
+            (user["id"],),
+        ).fetchone()
+        deleted_count = int(count_row["cnt"] or 0) if count_row else 0
+        conn.execute("DELETE FROM ai_coach_memories WHERE user_id = ?", (user["id"],))
+        conn.commit()
+    finally:
+        conn.close()
+    return {"success": True, "deleted_count": deleted_count}
+
+
+@router.post("/api/expert-data/ai-memory/sync")
+def sync_ai_memory_operations(
+    data: AIMemorySyncRequest = Body(...),
+    user: dict = Depends(_resolve_current_user),
+):
+    """Sohbetteki gizli hx-memory çıktılarından gelen otomatik ekleme/güncelleme/arşivleme işlemlerini uygular."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    session_id = str(data.session_id).strip()[:120] if data.session_id else None
+    applied: list[dict] = []
+
+    conn = get_db()
+    try:
+        settings = _load_memory_settings(conn, user["id"])
+        if not settings["memory_enabled"]:
+            memories = _list_active_memories(conn, user["id"], limit=60)
+            return {"success": True, "applied": [], "memories": memories}
+
+        for op in data.operations[:6]:
+            action = str(op.action or "upsert").strip().lower()
+            category = _normalize_memory_category(op.category)
+            exercise_name = str(op.exercise_name or "").strip()[:100]
+            muscle_group = str(op.muscle_group or "").strip()[:80]
+            summary = str(op.summary or "").strip()[:400]
+
+            if action == "archive":
+                target_id = str(op.target_id or "").strip()
+                if not target_id:
+                    target_id = _find_conflicting_memory_id(
+                        conn, user["id"], category, exercise_name, muscle_group, summary
+                    ) or ""
+                if target_id:
+                    target_row = conn.execute(
+                        """
+                        SELECT id, category, exercise_name, muscle_group, summary, effective_from,
+                               source, source_session_id, status, created_at, updated_at
+                        FROM ai_coach_memories
+                        WHERE id = ? AND user_id = ? AND status = 'active'
+                        """,
+                        (target_id, user["id"]),
+                    ).fetchone()
+                    if target_row:
+                        conn.execute(
+                            """
+                            UPDATE ai_coach_memories
+                            SET status = 'archived', updated_at = ?
+                            WHERE id = ? AND user_id = ?
+                            """,
+                            (now_iso, target_id, user["id"]),
+                        )
+                        archived_dict = _serialize_memory_row(target_row)
+                        archived_dict["status"] = "archived"
+                        archived_dict["updated_at"] = now_iso
+                        applied.append({"action": "archived", "memory": archived_dict})
+                continue
+
+            if not summary:
+                continue
+
+            effective_from = _normalize_effective_from(op.effective_from, category)
+            conflict_id = _find_conflicting_memory_id(
+                conn, user["id"], category, exercise_name, muscle_group, summary
+            )
+
+            if conflict_id:
+                conn.execute(
+                    """
+                    UPDATE ai_coach_memories
+                    SET category = ?,
+                        exercise_name = CASE WHEN ? != '' THEN ? ELSE exercise_name END,
+                        muscle_group = CASE WHEN ? != '' THEN ? ELSE muscle_group END,
+                        summary = ?,
+                        effective_from = CASE WHEN ? != '' THEN ? ELSE effective_from END,
+                        source_session_id = COALESCE(?, source_session_id),
+                        status = 'active',
+                        updated_at = ?
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (
+                        category,
+                        exercise_name,
+                        exercise_name,
+                        muscle_group,
+                        muscle_group,
+                        summary,
+                        effective_from,
+                        effective_from,
+                        session_id,
+                        now_iso,
+                        conflict_id,
+                        user["id"],
+                    ),
+                )
+                row = conn.execute(
+                    """
+                    SELECT id, category, exercise_name, muscle_group, summary, effective_from,
+                           source, source_session_id, status, created_at, updated_at
+                    FROM ai_coach_memories
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (conflict_id, user["id"]),
+                ).fetchone()
+                if row:
+                    applied.append({"action": "updated", "memory": _serialize_memory_row(row)})
+            else:
+                new_id = f"mem-{secrets.token_hex(6)}"
+                conn.execute(
+                    """
+                    INSERT INTO ai_coach_memories
+                        (id, user_id, category, exercise_name, muscle_group, summary, effective_from,
+                         source, source_session_id, status, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'auto', ?, 'active', ?, ?)
+                    """,
+                    (
+                        new_id,
+                        user["id"],
+                        category,
+                        exercise_name,
+                        muscle_group,
+                        summary,
+                        effective_from,
+                        session_id,
+                        now_iso,
+                        now_iso,
+                    ),
+                )
+                row = conn.execute(
+                    """
+                    SELECT id, category, exercise_name, muscle_group, summary, effective_from,
+                           source, source_session_id, status, created_at, updated_at
+                    FROM ai_coach_memories
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (new_id, user["id"]),
+                ).fetchone()
+                if row:
+                    applied.append({"action": "created", "memory": _serialize_memory_row(row)})
+
+        # Aktif hafızaları 50 ile sınırla (en eski otomatik kayıtları arşivle)
+        active_rows = conn.execute(
+            """
+            SELECT id, source
+            FROM ai_coach_memories
+            WHERE user_id = ? AND status = 'active'
+            ORDER BY updated_at DESC, created_at DESC
+            """,
+            (user["id"],),
+        ).fetchall()
+        if len(active_rows) > 50:
+            excess = active_rows[50:]
+            for old_row in excess:
+                conn.execute(
+                    "UPDATE ai_coach_memories SET status = 'archived', updated_at = ? WHERE id = ? AND user_id = ?",
+                    (now_iso, str(old_row["id"]), user["id"]),
+                )
+
+        conn.commit()
+        memories = _list_active_memories(conn, user["id"], limit=60)
+    finally:
+        conn.close()
+
+    return {"success": True, "applied": applied, "memories": memories}
