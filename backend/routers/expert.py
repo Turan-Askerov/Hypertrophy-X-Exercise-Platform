@@ -94,6 +94,7 @@ from services.expert_service import (
     expert_equipment_for_user as _expert_equipment_for_user,
     expert_exercise_catalog as _expert_exercise_catalog,
     expert_history_context as _expert_history_context,
+    import_custom_expert_recommendation as _import_custom_expert_recommendation,
     expert_latest_checkin as _expert_latest_checkin,
     expert_normalize_recommendation_slots as _expert_normalize_recommendation_slots,
     expert_normalize_week_slots as _expert_normalize_week_slots,
@@ -572,6 +573,22 @@ def generate_expert_recommendation(payload: dict = Body(default={}), user: dict 
                 duration_weeks = None
     try:
         recommendation = _build_expert_recommendation(fresh_user, duration_weeks=duration_weeks)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    preferences = _save_expert_recommendation(fresh_user, recommendation)
+    return {"success": True, "recommendation": recommendation, "dashboard_preferences": preferences}
+
+
+@router.post("/api/expert-data/recommendation/import")
+def import_expert_recommendation(
+    payload: dict = Body(default={}),
+    include_sessions: bool = Query(False),
+    user: dict = Depends(_resolve_current_user),
+):
+    """AI Koç tarafından üretilen programı uzman önerisi taslağı olarak kaydeder."""
+    fresh_user = get_user_by_id(user["id"]) or user
+    try:
+        recommendation = _import_custom_expert_recommendation(fresh_user, payload if isinstance(payload, dict) else {})
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     preferences = _save_expert_recommendation(fresh_user, recommendation)
@@ -1085,7 +1102,10 @@ def replace_expert_recommendation_exercise(data: dict = Body(...), user: dict = 
 
     replaced = dict(exercises[replacement_index])
     replaced["id"] = alternative_exercise_id
+    replaced["exercise_id"] = alternative_exercise_id
+    replaced["canonical_exercise_id"] = alternative_exercise_id
     replaced["name"] = str(alternative.get("name") or "Hareket")
+    replaced["exercise_name"] = replaced["name"]
     exercises[replacement_index] = replaced
     day["exercises"] = exercises
     preferences = _save_expert_recommendation(user, recommendation)

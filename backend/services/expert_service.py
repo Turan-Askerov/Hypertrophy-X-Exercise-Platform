@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 from functools import lru_cache
 import json
 import logging
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
@@ -35,6 +36,7 @@ from services.workout_service import (
     _iter_workout_exercises,
     _parse_dashboard_preferences,
     get_workouts_by_user,
+    resolve_exercise_metadata,
 )
 
 logger = logging.getLogger("hypertrophy-x")
@@ -765,6 +767,307 @@ def expert_normalize_recommendation_slots(recommendation: dict) -> dict:
         if isinstance(week, dict):
             week["days"] = expert_normalize_week_slots(week.get("days"), index)
     return recommendation
+
+
+_IMPORT_WEEKDAY_ALIASES = {
+    "pazartesi": 0, "pzt": 0, "monday": 0, "mon": 0,
+    "sali": 1, "sal": 1, "tuesday": 1, "tue": 1, "tues": 1,
+    "carsamba": 2, "car": 2, "wednesday": 2, "wed": 2,
+    "persembe": 3, "per": 3, "thursday": 3, "thu": 3, "thur": 3, "thurs": 3,
+    "cuma": 4, "cum": 4, "friday": 4, "fri": 4,
+    "cumartesi": 5, "cmt": 5, "saturday": 5, "sat": 5,
+    "pazar": 6, "paz": 6, "sunday": 6, "sun": 6,
+}
+_IMPORT_REST_WORDS = {"dinlenme", "rest", "recovery", "off", "toparlanma"}
+
+
+def _tr_fold_text(value: Any) -> str:
+    text = str(value or "").strip()
+    for src, dst in (
+        ("İ", "i"), ("I", "i"), ("ı", "i"),
+        ("Ş", "s"), ("ş", "s"),
+        ("Ç", "c"), ("ç", "c"),
+        ("Ğ", "g"), ("ğ", "g"),
+        ("Ü", "u"), ("ü", "u"),
+        ("Ö", "o"), ("ö", "o"),
+    ):
+        text = text.replace(src, dst)
+    return text.lower().strip()
+
+
+def _slugify_exercise_id(value: Any) -> str:
+    folded = _tr_fold_text(value)
+    slug = re.sub(r"[^a-z0-9]+", "-", folded).strip("-")
+    return slug or "custom-exercise"
+
+
+def _clamp_import_sets(raw_sets: Any) -> int:
+    if isinstance(raw_sets, bool) or raw_sets is None:
+        return 3
+    if isinstance(raw_sets, int):
+        return max(1, min(20, raw_sets))
+    if isinstance(raw_sets, float):
+        return max(1, min(20, int(round(raw_sets))))
+    text = str(raw_sets).strip()
+    if not text:
+        return 3
+    try:
+        return max(1, min(20, int(text)))
+    except ValueError:
+        match = re.match(r"^\s*(\d+)", text)
+        if match:
+            return max(1, min(20, int(match.group(1))))
+        return 3
+
+
+def _normalize_import_reps(raw_reps: Any) -> str:
+    if isinstance(raw_reps, bool) or raw_reps is None:
+        return "8-12"
+    if isinstance(raw_reps, (int, float)):
+        val = int(round(raw_reps))
+        return str(val) if val > 0 else "8-12"
+    text = str(raw_reps).strip()
+    return text[:32] if text else "8-12"
+
+
+def _resolve_import_weekday_index(raw_day: Any) -> Optional[int]:
+    folded = _tr_fold_text(raw_day)
+    if not folded:
+        return None
+    if folded in _IMPORT_WEEKDAY_ALIASES:
+        return _IMPORT_WEEKDAY_ALIASES[folded]
+    for token in re.findall(r"[a-z]+", folded):
+        if token in _IMPORT_WEEKDAY_ALIASES:
+            return _IMPORT_WEEKDAY_ALIASES[token]
+    return None
+
+
+def _is_import_rest_day_type(raw_type: Any) -> bool:
+    folded = _tr_fold_text(raw_type)
+    if not folded:
+        return False
+    return any(token in _IMPORT_REST_WORDS for token in re.findall(r"[a-z]+", folded))
+
+
+def _build_expert_catalog_lookup() -> tuple[dict[str, dict], dict[str, dict]]:
+    catalog = expert_exercise_catalog()
+    by_id: dict[str, dict] = {}
+    by_name: dict[str, dict] = {}
+    for item in catalog:
+        ex_id = str(item.get("id") or "").strip()
+        ex_name = str(item.get("name") or "").strip()
+        if ex_id:
+            by_id[ex_id] = item
+        folded_name = _tr_fold_text(ex_name)
+        if folded_name:
+            if folded_name not in by_name or (by_name[folded_name].get("bw") and not item.get("bw")):
+                by_name[folded_name] = item
+    return by_id, by_name
+
+
+def _normalize_import_exercise(
+    raw_ex: Any,
+    by_id: dict[str, dict],
+    by_name: dict[str, dict],
+) -> Optional[dict]:
+    if not isinstance(raw_ex, dict):
+        return None
+    raw_id = str(raw_ex.get("id") or raw_ex.get("exercise_id") or "").strip()
+    raw_canonical = str(raw_ex.get("canonical_exercise_id") or "").strip()
+    raw_name = str(raw_ex.get("name") or raw_ex.get("exercise_name") or "").strip()
+    if not raw_id and not raw_canonical and not raw_name:
+        return None
+
+    matched = by_id.get(raw_id) if raw_id else None
+    if not matched and raw_canonical:
+        matched = by_id.get(raw_canonical)
+    if not matched and raw_name:
+        matched = by_name.get(_tr_fold_text(raw_name))
+    if not matched:
+        resolved_meta = resolve_exercise_metadata(raw_id or raw_canonical, raw_name)
+        if isinstance(resolved_meta, dict) and str(resolved_meta.get("id") or "") in by_id:
+            matched = by_id[str(resolved_meta["id"])]
+
+    sets_val = _clamp_import_sets(raw_ex.get("sets"))
+    reps_val = _normalize_import_reps(raw_ex.get("reps"))
+
+    if matched:
+        resolved_id = str(matched["id"])
+        resolved_name = raw_name or str(matched["name"])
+        return {
+            "id": resolved_id,
+            "exercise_id": resolved_id,
+            "canonical_exercise_id": resolved_id,
+            "name": resolved_name,
+            "exercise_name": resolved_name,
+            "sets": sets_val,
+            "reps": reps_val,
+        }
+
+    display_name = raw_name or raw_id or raw_canonical or "Egzersiz"
+    slug_id = _slugify_exercise_id(raw_id or raw_canonical or display_name)
+    return {
+        "id": slug_id,
+        "exercise_id": slug_id,
+        "name": display_name,
+        "exercise_name": display_name,
+        "sets": sets_val,
+        "reps": reps_val,
+    }
+
+
+def _map_import_week_days(
+    raw_days: Any,
+    by_id: dict[str, dict],
+    by_name: dict[str, dict],
+) -> list[dict]:
+    source_days = [item for item in (raw_days or []) if isinstance(item, dict)] if isinstance(raw_days, list) else []
+    slots: list[Optional[dict]] = [None] * 7
+    unassigned: list[tuple[int, dict]] = []
+
+    for orig_index, day_item in enumerate(source_days):
+        slot_index = _resolve_import_weekday_index(day_item.get("day"))
+        if slot_index is not None and slots[slot_index] is None:
+            slots[slot_index] = day_item
+        else:
+            unassigned.append((orig_index, day_item))
+
+    for orig_index, day_item in unassigned:
+        if 0 <= orig_index < 7 and slots[orig_index] is None:
+            slots[orig_index] = day_item
+            continue
+        open_idx = next((idx for idx, existing in enumerate(slots) if existing is None), None)
+        if open_idx is not None:
+            slots[open_idx] = day_item
+
+    mapped_days: list[dict] = []
+    for slot_index, label in enumerate(EXPERT_WEEKDAY_LABELS):
+        source = slots[slot_index]
+        if source is None:
+            mapped_days.append({
+                "day": label,
+                "type": "Rest Day",
+                "focus": "Toparlanma",
+                "isRest": True,
+                "content_status": "recovery",
+                "content_reason": "Planlı dinlenme günü.",
+                "exercises": [],
+            })
+            continue
+
+        raw_exercises = source.get("exercises") if isinstance(source.get("exercises"), list) else []
+        is_rest = bool(source.get("isRest")) or (not raw_exercises and _is_import_rest_day_type(source.get("type")))
+        if is_rest:
+            mapped_days.append({
+                "day": label,
+                "type": str(source.get("type") or "").strip() or "Rest Day",
+                "focus": str(source.get("focus") or "").strip() or "Toparlanma",
+                "isRest": True,
+                "content_status": "recovery",
+                "content_reason": str(source.get("content_reason") or "").strip() or "Planlı dinlenme günü.",
+                "exercises": [],
+            })
+            continue
+
+        normalized_exercises: list[dict] = []
+        for raw_ex in raw_exercises:
+            norm_ex = _normalize_import_exercise(raw_ex, by_id, by_name)
+            if norm_ex is not None:
+                normalized_exercises.append(norm_ex)
+
+        mapped_days.append({
+            "day": label,
+            "type": str(source.get("type") or "").strip() or "Antrenman",
+            "focus": str(source.get("focus") or "").strip() or "Genel antrenman",
+            "isRest": False,
+            "content_status": "ready",
+            "content_reason": str(source.get("content_reason") or "").strip(),
+            "exercises": normalized_exercises,
+        })
+    return mapped_days
+
+
+def import_custom_expert_recommendation(user: dict, payload: dict) -> dict:
+    """AI Koç veya özel kaynaktan gelen 1–4 haftalık programı uzman önerisi biçimine dönüştürür."""
+    if not isinstance(payload, dict):
+        raise ValueError("Geçersiz program verisi.")
+
+    raw_weeks = payload.get("weeks")
+    if not isinstance(raw_weeks, list) or len(raw_weeks) == 0:
+        raise ValueError("Program en az 1 hafta içermelidir.")
+
+    valid_weeks = [week for week in raw_weeks if isinstance(week, dict)]
+    if not valid_weeks:
+        raise ValueError("Program en az 1 geçerli hafta içermelidir.")
+
+    clamped_weeks = valid_weeks[:4]
+    by_id, by_name = _build_expert_catalog_lookup()
+
+    normalized_weeks: list[dict] = []
+    total_exercises = 0
+    for week_idx, week in enumerate(clamped_weeks):
+        mapped_days = _map_import_week_days(week.get("days"), by_id, by_name)
+        total_exercises += sum(len(day.get("exercises") or []) for day in mapped_days if not day.get("isRest"))
+        label = str(week.get("label") or "").strip() or f"{week_idx + 1}. Hafta"
+        normalized_weeks.append({
+            "week_index": week_idx,
+            "label": label,
+            "days": mapped_days,
+        })
+
+    if total_exercises == 0:
+        raise ValueError("Programda en az 1 egzersiz bulunmalıdır.")
+
+    conn = get_db()
+    try:
+        profile = expert_data_profile(conn, user["id"]) or {}
+    finally:
+        conn.close()
+
+    dashboard_preferences = dict(user).get("dashboard_preferences", "{}")
+    equip_sel = equipment_selection(profile, dashboard_preferences)
+    movement_preferences = exercise_preference_selection(dashboard_preferences)
+    targets = profile.get("target_muscles") or {}
+    labels_by_id = {item["id"]: item["label"] for item in DETAILED_MUSCLE_OPTIONS}
+    priority_muscle_labels = [
+        labels_by_id.get(item, str(item))
+        for item in (targets.get("priority_muscles") or [])
+    ]
+
+    week1_days = normalized_weeks[0]["days"]
+    days_with_exercises = sum(1 for day in week1_days if not day.get("isRest") and day.get("exercises"))
+    non_rest_count = sum(1 for day in week1_days if not day.get("isRest"))
+    days_per_week = days_with_exercises or non_rest_count
+
+    generated_at = datetime.now().astimezone().isoformat(timespec="seconds")
+    program_name = str(payload.get("name") or "").strip()[:120] or "AI Koç Antrenman Programı"
+    source = str(payload.get("source") or "ai_coach").strip() or "ai_coach"
+    summary = str(payload.get("summary") or "").strip()
+
+    recommendation: dict[str, Any] = {
+        "schema_version": 1,
+        "name": program_name,
+        "generated_at": generated_at,
+        "generated_on_display": format_tr_date(generated_at),
+        "days_per_week": days_per_week,
+        "duration_weeks": len(normalized_weeks),
+        "source": source,
+        "goal": str(targets.get("primary_goal") or dict(user).get("goal") or "hypertrophy"),
+        "priority_muscle_labels": priority_muscle_labels,
+        "rpe_summary": None,
+        "split_explanation": {},
+        "catalog_note": "",
+        "weeks": normalized_weeks,
+        "equipment_source": equip_sel.get("equipment_source"),
+        "equipment_source_label": equip_sel.get("equipment_source_label"),
+        "default_gym_name": equip_sel.get("default_gym_name"),
+        "preferred_equipment": equip_sel.get("preferred_equipment") or [],
+        **movement_preferences,
+    }
+    if summary:
+        recommendation["summary"] = summary
+
+    return expert_normalize_recommendation_slots(recommendation)
 
 
 def validate_injury_payload(data: ExpertInjuryDataRequest, existing: dict | None = None) -> dict:

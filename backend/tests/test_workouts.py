@@ -27,6 +27,10 @@ def test_workout_crud_lifecycle(client, auth_headers):
     created_data = create_res.json()
     assert "id" in created_data
     workout_id = created_data["id"]
+    assert created_data["workout"]["id"] == workout_id
+    assert created_data["workout"]["date"] == "2026-09-23"
+    assert created_data["workout"]["total_volume"] == 1200.0
+    assert len(created_data["workout"]["exercises"]) == 1
 
     # 2. Workout Listele ve Kontrol Et
     list_res = client.get("/api/workouts", headers=auth_headers)
@@ -41,6 +45,10 @@ def test_workout_crud_lifecycle(client, auth_headers):
     }
     update_res = client.put(f"/api/workouts/{workout_id}", json=update_payload, headers=auth_headers)
     assert update_res.status_code == 200
+    updated_data = update_res.json()
+    assert updated_data["workout"]["id"] == workout_id
+    assert updated_data["workout"]["session_type"] == "Heavy Push Day"
+    assert updated_data["workout"]["notes"] == "Güncellenmiş seans notu"
 
     # 4. Workout Sil
     delete_res = client.delete(f"/api/workouts/{workout_id}", headers=auth_headers)

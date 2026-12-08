@@ -98,9 +98,26 @@ def _canonical_exercise_from_entry(entry: dict):
     )
 
 
-def _normalize_workout_exercises(exercises):
+def _is_already_normalized_entry(raw: object) -> bool:
+    if not isinstance(raw, dict):
+        return False
+    if raw.get("exercise_meta_version") != EXERCISE_META_VERSION:
+        return False
+    ex_id = raw.get("exercise_id")
+    canonical_id = raw.get("canonical_exercise_id")
+    if not ex_id or not canonical_id or ex_id != canonical_id:
+        return False
+    if not raw.get("exercise_name") or not raw.get("muscle_group") or "is_bodyweight" not in raw:
+        return False
+    return ex_id in EXERCISE_BY_ID
+
+
+def _normalize_workout_exercises(exercises, *, trust_normalized: bool = False):
     normalized = []
     for raw in exercises or []:
+        if trust_normalized and _is_already_normalized_entry(raw):
+            normalized.append(raw)
+            continue
         entry = dict(raw)
         meta = _canonical_exercise_from_entry(entry)
         if meta:
@@ -142,7 +159,7 @@ def _iter_workout_exercises(workout: dict):
             raw = json.loads(raw)
         except Exception:
             raw = []
-    return _normalize_workout_exercises(raw)
+    return _normalize_workout_exercises(raw, trust_normalized=True)
 
 
 _parse_dashboard_preferences = parse_dashboard_preferences
@@ -185,36 +202,57 @@ def _read_custom_program(raw_program: object) -> list:
     return parsed if isinstance(parsed, list) else []
 
 
-def _sync_programs_with_real_workouts(user_id: int) -> dict:
-    user = get_user_by_id(user_id)
-    if not user:
-        return {"changed": False}
-    user_workouts = get_workouts_by_user(user_id)
-    today_index = date.today().weekday()
+def _sync_programs_with_real_workouts(user_id: int, conn=None) -> dict:
+    own_conn = conn is None
+    db = get_db() if own_conn else conn
+    try:
+        user_row = db.execute(
+            "SELECT id, custom_split, dashboard_preferences, updated_at, created_at FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        if not user_row:
+            return {"changed": False}
+        user = dict(user_row)
+        custom_program = _read_custom_program(user.get("custom_split", "[]"))
+        if not custom_program:
+            return {"changed": False}
 
-    custom_program = _read_custom_program(user.get("custom_split", "[]"))
-    custom_changed = False
-    preferences = _parse_dashboard_preferences(user.get("dashboard_preferences", "{}"))
-    custom_date_raw = (
-        preferences.get("custom_program_updated_at")
-        or user.get("updated_at")
-        or user.get("created_at")
-    )
-    custom_start_date = None
-    custom_start_weekday = 0
-    if custom_date_raw:
-        try:
-            c_date_obj = datetime.fromisoformat(str(custom_date_raw).replace("Z", "+00:00"))
-            custom_start_date = c_date_obj.date()
-            u_week_start = date.today() - timedelta(days=today_index)
-            if custom_start_date >= u_week_start:
-                custom_start_weekday = c_date_obj.weekday()
-        except Exception:
-            pass
+        today_date = date.today()
+        today_index = today_date.weekday()
+        week_start_iso = (today_date - timedelta(days=today_index)).isoformat()
+        week_end_exclusive = (today_date + timedelta(days=1)).isoformat()
 
-    custom_actuals = current_week_actuals(user_workouts, min_date=custom_start_date)
+        workout_rows = db.execute(
+            "SELECT * FROM workouts WHERE user_id = ? AND date >= ? AND date < ? ORDER BY date DESC",
+            (user_id, week_start_iso, week_end_exclusive),
+        ).fetchall()
+        user_workouts = []
+        for w_row in workout_rows:
+            workout = dict(w_row)
+            workout["exercises"] = _iter_workout_exercises(workout)
+            user_workouts.append(workout)
 
-    if custom_program:
+        custom_changed = False
+        preferences = _parse_dashboard_preferences(user.get("dashboard_preferences", "{}"))
+        custom_date_raw = (
+            preferences.get("custom_program_updated_at")
+            or user.get("updated_at")
+            or user.get("created_at")
+        )
+        custom_start_date = None
+        custom_start_weekday = 0
+        if custom_date_raw:
+            try:
+                c_date_obj = datetime.fromisoformat(str(custom_date_raw).replace("Z", "+00:00"))
+                custom_start_date = c_date_obj.date()
+                u_week_start = today_date - timedelta(days=today_index)
+                if custom_start_date >= u_week_start:
+                    custom_start_weekday = c_date_obj.weekday()
+            except Exception:
+                pass
+
+        custom_actuals = current_week_actuals(user_workouts, today=today_date, min_date=custom_start_date)
+
         custom_week_index = _schedule_week_index(len(custom_program), custom_start_date)
         for c_idx, c_days in enumerate(custom_program):
             if isinstance(c_days, list) and len(c_days) == 7:
@@ -231,23 +269,23 @@ def _sync_programs_with_real_workouts(user_id: int) -> dict:
                     custom_program[c_idx] = reconciled
                     custom_changed = True
 
-    if not custom_changed:
-        return {"changed": False}
+        if not custom_changed:
+            return {"changed": False}
 
-    conn = get_db()
-    try:
         c_json = json.dumps(custom_program, ensure_ascii=False)
-        conn.execute("UPDATE users SET custom_split = ? WHERE id = ?", (c_json, user_id))
-        conn.execute(
+        db.execute("UPDATE users SET custom_split = ? WHERE id = ?", (c_json, user_id))
+        db.execute(
             "UPDATE athlete_profiles SET custom_split = ? WHERE user_id = ?",
             (c_json, user_id),
         )
-        conn.commit()
+        db.commit()
     except Exception:
-        conn.rollback()
+        if db is not None:
+            db.rollback()
         raise
     finally:
-        conn.close()
+        if own_conn and db is not None:
+            db.close()
 
     return {
         "changed": True,
@@ -295,25 +333,40 @@ def create_workout(user_id: int, data: dict) -> dict:
         json.dumps(exercises, ensure_ascii=False),
     )
     conn = get_db()
-    if DATABASE_BACKEND == "postgresql":
-        row = conn.execute(
-            """INSERT INTO workouts (user_id, date, session_type, notes, gym_id, gym_name, duration_seconds, rest_time_seconds, entry_mode, total_volume, exercises)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-            values,
+    try:
+        if DATABASE_BACKEND == "postgresql":
+            row = conn.execute(
+                """INSERT INTO workouts (user_id, date, session_type, notes, gym_id, gym_name, duration_seconds, rest_time_seconds, entry_mode, total_volume, exercises)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                values,
+            ).fetchone()
+            new_id = row["id"]
+        else:
+            cur = conn.cursor()
+            cur.execute(
+                """INSERT INTO workouts (user_id, date, session_type, notes, gym_id, gym_name, duration_seconds, rest_time_seconds, entry_mode, total_volume, exercises)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                values,
+            )
+            new_id = cur.lastrowid
+        conn.commit()
+        created_row = conn.execute(
+            "SELECT * FROM workouts WHERE id = ? AND user_id = ?",
+            (new_id, user_id),
         ).fetchone()
-        new_id = row["id"]
-    else:
-        cur = conn.cursor()
-        cur.execute(
-            """INSERT INTO workouts (user_id, date, session_type, notes, gym_id, gym_name, duration_seconds, rest_time_seconds, entry_mode, total_volume, exercises)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            values,
-        )
-        new_id = cur.lastrowid
-    conn.commit()
-    conn.close()
-    _sync_programs_with_real_workouts(user_id)
-    return {"success": True, "message": "Antrenman kaydedildi", "id": new_id}
+        saved_workout = None
+        if created_row:
+            saved_workout = dict(created_row)
+            saved_workout["exercises"] = exercises
+        _sync_programs_with_real_workouts(user_id, conn=conn)
+    finally:
+        conn.close()
+    return {
+        "success": True,
+        "message": "Antrenman kaydedildi",
+        "id": new_id,
+        "workout": saved_workout,
+    }
 
 
 def delete_workout(workout_id: int, user_id: int):
@@ -334,56 +387,70 @@ def delete_workout(workout_id: int, user_id: int):
 
 def update_workout(workout_id: int, data: dict, user_id: int) -> dict:
     conn = get_db()
-    row = conn.execute(
-        "SELECT * FROM workouts WHERE id = ? AND user_id = ?", (workout_id, user_id)
-    ).fetchone()
-    if not row:
+    try:
+        row = conn.execute(
+            "SELECT * FROM workouts WHERE id = ? AND user_id = ?", (workout_id, user_id)
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Antrenman bulunamadı")
+
+        fields, values = [], []
+        normalized_exercises = None
+        if "date" in data:
+            fields.append("date=?")
+            values.append(data["date"])
+        if "session_type" in data:
+            fields.append("session_type=?")
+            values.append(data["session_type"])
+        if "notes" in data:
+            fields.append("notes=?")
+            values.append(data["notes"])
+        if "gym_id" in data:
+            fields.append("gym_id=?")
+            values.append(data["gym_id"])
+        if "gym_name" in data:
+            fields.append("gym_name=?")
+            values.append(str(data["gym_name"] or "")[:80])
+        if "duration_seconds" in data and data["duration_seconds"] is not None:
+            fields.append("duration_seconds=?")
+            values.append(int(data["duration_seconds"]))
+        if "rest_time_seconds" in data and data["rest_time_seconds"] is not None:
+            fields.append("rest_time_seconds=?")
+            values.append(int(data["rest_time_seconds"]))
+        if "entry_mode" in data and data["entry_mode"] is not None:
+            fields.append("entry_mode=?")
+            values.append(str(data["entry_mode"])[:30])
+        if "exercises" in data and data["exercises"] is not None:
+            normalized_exercises = _normalize_workout_exercises(data["exercises"])
+            total_vol = 0.0
+            for ex in normalized_exercises:
+                for s in ex.get("sets_data", []):
+                    total_vol += float(s.get("weight_kg", 0)) * int(s.get("reps", 0))
+            fields.append("exercises=?")
+            values.append(json.dumps(normalized_exercises, ensure_ascii=False))
+            fields.append("total_volume=?")
+            values.append(total_vol)
+
+        if fields:
+            values.extend([workout_id, user_id])
+            conn.execute(
+                f"UPDATE workouts SET {', '.join(fields)} WHERE id = ? AND user_id = ?",
+                values,
+            )
+            conn.commit()
+        updated_row = conn.execute(
+            "SELECT * FROM workouts WHERE id = ? AND user_id = ?",
+            (workout_id, user_id),
+        ).fetchone()
+        saved_workout = None
+        if updated_row:
+            saved_workout = dict(updated_row)
+            saved_workout["exercises"] = (
+                normalized_exercises
+                if normalized_exercises is not None
+                else _iter_workout_exercises(saved_workout)
+            )
+        _sync_programs_with_real_workouts(user_id, conn=conn)
+    finally:
         conn.close()
-        raise HTTPException(status_code=404, detail="Antrenman bulunamadı")
-
-    fields, values = [], []
-    if "date" in data:
-        fields.append("date=?")
-        values.append(data["date"])
-    if "session_type" in data:
-        fields.append("session_type=?")
-        values.append(data["session_type"])
-    if "notes" in data:
-        fields.append("notes=?")
-        values.append(data["notes"])
-    if "gym_id" in data:
-        fields.append("gym_id=?")
-        values.append(data["gym_id"])
-    if "gym_name" in data:
-        fields.append("gym_name=?")
-        values.append(str(data["gym_name"] or "")[:80])
-    if "duration_seconds" in data and data["duration_seconds"] is not None:
-        fields.append("duration_seconds=?")
-        values.append(int(data["duration_seconds"]))
-    if "rest_time_seconds" in data and data["rest_time_seconds"] is not None:
-        fields.append("rest_time_seconds=?")
-        values.append(int(data["rest_time_seconds"]))
-    if "entry_mode" in data and data["entry_mode"] is not None:
-        fields.append("entry_mode=?")
-        values.append(str(data["entry_mode"])[:30])
-    if "exercises" in data and data["exercises"] is not None:
-        exercises = _normalize_workout_exercises(data["exercises"])
-        total_vol = 0.0
-        for ex in exercises:
-            for s in ex.get("sets_data", []):
-                total_vol += float(s.get("weight_kg", 0)) * int(s.get("reps", 0))
-        fields.append("exercises=?")
-        values.append(json.dumps(exercises, ensure_ascii=False))
-        fields.append("total_volume=?")
-        values.append(total_vol)
-
-    if fields:
-        values.extend([workout_id, user_id])
-        conn.execute(
-            f"UPDATE workouts SET {', '.join(fields)} WHERE id = ? AND user_id = ?",
-            values,
-        )
-        conn.commit()
-    conn.close()
-    _sync_programs_with_real_workouts(user_id)
-    return {"success": True, "message": "Antrenman güncellendi"}
+    return {"success": True, "message": "Antrenman güncellendi", "workout": saved_workout}

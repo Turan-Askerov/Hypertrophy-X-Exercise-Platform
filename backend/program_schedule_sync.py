@@ -27,19 +27,39 @@ def is_rest_day(item: Any) -> bool:
 
 
 def session_kind(value: Any) -> str | None:
-    """Push A/Push Day, Pull B/Pull Day ve Legs/Leg Day başlıklarını eşler."""
+    """Push/Pull/Legs/Upper/Lower/Full Body ve bölgesel başlıkları eşler."""
     text = _plain(value)
     tokens = set(text.split())
     if not text or text in {"workout", "antrenman", "training"}:
         return None
-    if tokens.intersection(REST_WORDS):
+    if tokens.intersection(REST_WORDS) or "tatil" in tokens:
         return "rest"
-    if "push" in tokens or "itme" in tokens:
+    if ("full" in tokens and "body" in tokens) or "tam vucut" in text or "tum vucut" in text:
+        return "full_body"
+    if "upper" in tokens or "ust vucut" in text or "ust" in tokens:
+        return "upper"
+    if "lower" in tokens or "alt vucut" in text:
+        return "lower"
+    if "push" in tokens or "itis" in tokens or "itme" in tokens:
         return "push"
     if "pull" in tokens or "cekis" in tokens or "ceki" in tokens:
         return "pull"
-    if tokens.intersection({"leg", "legs", "bacak", "lower"}):
+    if tokens.intersection({"leg", "legs", "bacak"}):
         return "legs"
+    if tokens.intersection({"kardiyo", "cardio", "kondisyon"}):
+        return "cardio"
+    if any(t.startswith("rotator") for t in tokens):
+        return "rotator"
+    if tokens.intersection({"core", "karin", "abs", "oblik"}):
+        return "core"
+    if tokens.intersection({"omuz", "shoulder", "shoulders", "deltoid"}):
+        return "shoulders"
+    if tokens.intersection({"arms", "arm", "kol", "kollar"}):
+        return "arms"
+    if tokens.intersection({"gogus", "chest"}) and not tokens.intersection({"sirt", "back"}):
+        return "chest"
+    if tokens.intersection({"sirt", "back"}) and not tokens.intersection({"gogus", "chest"}):
+        return "back"
     return text
 
 
@@ -47,10 +67,16 @@ SESSION_DISPLAY_TITLES = {
     "push": "Push Day",
     "pull": "Pull Day",
     "legs": "Legs Day",
-    "upper": "Upper Body",
-    "lower": "Lower Body",
+    "upper": "Upper Body Day",
+    "lower": "Lower Body Day",
     "full_body": "Full Body Day",
-    "rest": "Dinlenme",
+    "shoulders": "Omuz Day",
+    "core": "Core Day",
+    "rotator": "Rotatorlar Day",
+    "cardio": "Kardiyo Günü",
+    "chest": "Göğüs Day",
+    "back": "Sırt Day",
+    "rest": "Dinlenme Günü",
 }
 
 SESSION_DEFAULT_FOCUS = {
@@ -60,6 +86,13 @@ SESSION_DEFAULT_FOCUS = {
     "upper": "Göğüs, Sırt, Omuz, Kollar",
     "lower": "Quadriceps, Hamstring, Gluteus, Calf",
     "full_body": "Tüm Vücut Bileşik Egzersizler",
+    "shoulders": "Ön, Yan ve Arka Omuz",
+    "arms": "Biceps, Triceps, Ön Kol",
+    "core": "Karın, Oblikler, Gövde Stabilitesi",
+    "rotator": "Omuz ve Kalça Stabilizasyonu",
+    "cardio": "Kardiyovasküler Dayanıklılık",
+    "chest": "Üst, Orta ve Alt Göğüs",
+    "back": "Latissimus, Orta Sırt, Trapez",
     "rest": "Toparlanma",
 }
 
@@ -67,12 +100,15 @@ SESSION_DEFAULT_FOCUS = {
 def format_session_title(raw_type: Any) -> str:
     text = str(raw_type or "").strip()
     if not text:
-        return "Antrenman"
+        return "Antrenman Day"
     kind = session_kind(text)
+    if kind == "arms":
+        lower_plain = _plain(text)
+        return "Kol Day" if "kol" in lower_plain.split() else "Arms Day"
     if kind in SESSION_DISPLAY_TITLES:
         return SESSION_DISPLAY_TITLES[kind]
     lower = text.lower()
-    if "day" not in lower and "gün" not in lower and "body" not in lower and "dinlenme" not in lower and "rest" not in lower:
+    if not re.search(r"(?:\bday|\bgünü|\bgunu)\s*$", lower):
         return f"{text} Day"
     return text
 
@@ -85,16 +121,36 @@ def is_focus_compatible(raw_type: Any, focus_text: Any) -> bool:
     if kind != "rest" and any(w in f for w in REST_WORDS):
         return False
     if kind == "push":
-        if any(w in f for w in ["latissimus", "biceps", "quadriceps", "hamstring"]):
-            if not any(w in f for w in ["göğüs", "gogus", "triceps", "omuz", "ön omuz", "yan omuz"]):
+        if any(w in f for w in ["latissimus", "üst sırt", "ust sirt", "biceps", "quadriceps", "hamstring", "gluteus"]):
+            if not any(w in f for w in ["göğüs", "gogus", "chest", "triceps", "omuz", "ön omuz", "yan omuz"]):
                 return False
     elif kind == "pull":
-        if any(w in f for w in ["göğüs", "gogus", "quadriceps", "hamstring", "ön omuz"]):
-            if not any(w in f for w in ["latissimus", "biceps", "sırt", "sirt", "arka omuz", "trapez"]):
+        if any(w in f for w in ["göğüs", "gogus", "chest", "quadriceps", "hamstring", "gluteus", "ön omuz", "triceps"]):
+            if not any(w in f for w in ["latissimus", "biceps", "sırt", "sirt", "back", "arka omuz", "trapez"]):
                 return False
-    elif kind == "legs":
-        if any(w in f for w in ["göğüs", "gogus", "latissimus", "biceps", "triceps"]):
+    elif kind in ("legs", "lower"):
+        if any(w in f for w in ["göğüs", "gogus", "chest", "latissimus", "biceps", "triceps"]):
             if not any(w in f for w in ["quad", "hamstring", "glute", "bacak", "calf", "kalf"]):
+                return False
+    elif kind == "shoulders":
+        if any(w in f for w in ["latissimus", "quadriceps", "hamstring", "biceps", "göğüs", "gogus"]):
+            if "omuz" not in f and "deltoid" not in f:
+                return False
+    elif kind == "arms":
+        if any(w in f for w in ["latissimus", "quadriceps", "hamstring", "göğüs", "gogus"]):
+            if not any(w in f for w in ["biceps", "triceps", "ön kol", "on kol", "kol"]):
+                return False
+    elif kind == "core":
+        if any(w in f for w in ["latissimus", "quadriceps", "hamstring", "göğüs", "gogus", "biceps"]):
+            if not any(w in f for w in ["karın", "karin", "core", "abs", "oblik"]):
+                return False
+    elif kind == "chest":
+        if any(w in f for w in ["latissimus", "quadriceps", "hamstring", "biceps"]):
+            if not any(w in f for w in ["göğüs", "gogus", "chest"]):
+                return False
+    elif kind == "back":
+        if any(w in f for w in ["göğüs", "gogus", "quadriceps", "hamstring"]):
+            if not any(w in f for w in ["sırt", "sirt", "lat", "back", "trapez"]):
                 return False
     return True
 
@@ -246,6 +302,9 @@ def reconcile_week(
     for i, item in enumerate(result):
         if not isinstance(item, dict):
             continue
+        if not is_rest_day(item) and not is_focus_compatible(item.get("type"), item.get("focus")):
+            item["focus"] = format_session_focus(item.get("type"), None)
+            changed = True
         focus_str = str(item.get("focus") or "")
         content_id = str(item.get("content_id") or "")
         session_id = str(item.get("session_id") or "")
@@ -301,7 +360,7 @@ def reconcile_week(
         )
         if target_index is not None:
             displaced_content = _content(result[source_index])
-            _replace_content(result, source_index, _actual_content(actual, fallback_focus=result[source_index].get("focus")))
+            _replace_content(result, source_index, _actual_content(actual, fallback_focus=result[target_index].get("focus")))
             _replace_content(result, target_index, displaced_content)
             changed = True
             continue
@@ -313,7 +372,7 @@ def reconcile_week(
             None,
         )
         previous_content = _content(result[source_index])
-        _replace_content(result, source_index, _actual_content(actual, fallback_focus=result[source_index].get("focus")))
+        _replace_content(result, source_index, _actual_content(actual, fallback_focus=None))
         if rest_target is not None and not is_rest_day(previous_content):
             _replace_content(result, rest_target, previous_content)
         changed = True
