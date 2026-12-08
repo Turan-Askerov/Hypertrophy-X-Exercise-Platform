@@ -256,12 +256,16 @@ def _sync_programs_with_real_workouts(user_id: int) -> dict:
     }
 
 
-def get_workouts_by_user(user_id: int):
-    conn = get_db()
-    rows = conn.execute(
-        "SELECT * FROM workouts WHERE user_id = ? ORDER BY date DESC", (user_id,)
-    ).fetchall()
-    conn.close()
+def get_workouts_by_user(user_id: int, conn=None):
+    own_conn = conn is None
+    db = get_db() if own_conn else conn
+    try:
+        rows = db.execute(
+            "SELECT * FROM workouts WHERE user_id = ? ORDER BY date DESC", (user_id,)
+        ).fetchall()
+    finally:
+        if own_conn:
+            db.close()
     result = []
     for row in rows:
         workout = dict(row)

@@ -1,6 +1,7 @@
 """Uzman sistemi veri tabanı, profil, DOMS, ekipman, sakatlık ve analiz servis katmanı."""
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 import json
 import logging
 from typing import Any, Dict, List, Optional, Tuple
@@ -105,8 +106,8 @@ def exercise_preference_selection(dashboard_preferences: object) -> dict:
     return {"preferred_exercise_ids": preferred, "avoid_exercise_ids": avoided}
 
 
-def expert_exercise_catalog() -> list[dict]:
-    """Yalnız uzman motorunun kullandığı kanonik hareketleri sade biçimde döndürür."""
+@lru_cache(maxsize=1)
+def _cached_expert_exercise_catalog() -> tuple[dict, ...]:
     items = []
     for exercise in EXERCISE_POOL:
         if not isinstance(exercise, dict) or not exercise.get("id") or not exercise.get("name") or is_expert_catalog_excluded(exercise):
@@ -123,7 +124,13 @@ def expert_exercise_catalog() -> list[dict]:
             "bw": bool(exercise.get("is_bodyweight", False)),
             "weighted": analysis.get("load_mode") == "bodyweight_plus_external"
         })
-    return sorted(items, key=lambda item: (str(item["display_groups"][0] if item["display_groups"] else item["group"]), item["name"]))
+    items.sort(key=lambda item: (str(item["display_groups"][0] if item["display_groups"] else item["group"]), item["name"]))
+    return tuple(items)
+
+
+def expert_exercise_catalog() -> list[dict]:
+    """Yalnız uzman motorunun kullandığı kanonik hareketleri sade biçimde döndürür."""
+    return list(_cached_expert_exercise_catalog())
 
 
 def clean_gym_equipment(values: List[str]) -> list[str]:
@@ -794,26 +801,39 @@ def validate_injury_payload(data: ExpertInjuryDataRequest, existing: dict | None
     }
 
 
-def expert_data_state(user: dict) -> dict:
+def expert_data_state(
+    user: dict,
+    *,
+    refresh_account: bool = False,
+    include_sessions: bool = True,
+) -> dict:
     conn = get_db()
     try:
         profile = expert_data_profile(conn, user["id"])
+        account = (
+            get_user_by_id(user["id"], include_avatar=False, conn=conn) or user
+            if refresh_account
+            else user
+        )
+        workouts = get_workouts_by_user(user["id"], conn=conn) if include_sessions else []
     finally:
         conn.close()
-    account = get_user_by_id(user["id"]) or user
     equip_sel = equipment_selection(profile, account.get("dashboard_preferences", "{}"))
     move_prefs = exercise_preference_selection(account.get("dashboard_preferences", "{}"))
-    workouts = get_workouts_by_user(user["id"])
-    sessions_data = [
-        {
-            "id": w.get("id"),
-            "date": str(w.get("date", ""))[:10],
-            "type": w.get("session_type", "Workout"),
-            "notes": w.get("notes", ""),
-            "exercises": w.get("exercises") or [],
-        }
-        for w in workouts
-    ]
+    sessions_data = (
+        [
+            {
+                "id": w.get("id"),
+                "date": str(w.get("date", ""))[:10],
+                "type": w.get("session_type", "Workout"),
+                "notes": w.get("notes", ""),
+                "exercises": w.get("exercises") or [],
+            }
+            for w in workouts
+        ]
+        if include_sessions
+        else []
+    )
     return {
         "success": True,
         "user": {

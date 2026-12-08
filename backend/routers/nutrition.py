@@ -1,27 +1,28 @@
 """Beslenme takibi API uç noktaları."""
 import json
-import logging
 from datetime import date, datetime
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from core.database import get_db
 from core.security import _resolve_current_user
 from models.schemas import NutritionLogSchema, NutritionLogUpdateSchema
 
-logger = logging.getLogger("hypertrophy-x")
-
 router = APIRouter(prefix="/api/nutrition", tags=["nutrition"])
+
+
+def _parse_daily_nutrition(user: dict) -> dict:
+    raw_nutri = user.get("daily_nutrition", "{}")
+    try:
+        parsed = json.loads(raw_nutri) if isinstance(raw_nutri, str) else raw_nutri
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
 
 
 @router.get("/today")
 def get_today_nutrition(user: dict = Depends(_resolve_current_user)):
-    raw_nutri = user.get("daily_nutrition", "{}")
-    try:
-        history_dict = json.loads(raw_nutri) if isinstance(raw_nutri, str) else raw_nutri
-    except Exception:
-        history_dict = {}
-
+    history_dict = _parse_daily_nutrition(user)
     today_str = str(date.today())
     today_log = history_dict.get(
         today_str, {"calories": 0, "protein": 0, "carbs": 0, "fat": 0}
@@ -31,11 +32,7 @@ def get_today_nutrition(user: dict = Depends(_resolve_current_user)):
 
 @router.get("/history")
 def get_nutrition_history(user: dict = Depends(_resolve_current_user)):
-    raw_nutri = user.get("daily_nutrition", "{}")
-    try:
-        history_dict = json.loads(raw_nutri) if isinstance(raw_nutri, str) else raw_nutri
-    except Exception:
-        history_dict = {}
+    history_dict = _parse_daily_nutrition(user)
 
     history_list = []
     for date_str, data in history_dict.items():
@@ -55,11 +52,7 @@ def save_nutrition_log(
     if data.username is not None and data.username != current_user["username"]:
         raise HTTPException(status_code=403, detail="Başkası için kayıt yapılamaz")
 
-    raw_nutri = current_user.get("daily_nutrition", "{}")
-    try:
-        history_dict = json.loads(raw_nutri) if isinstance(raw_nutri, str) else raw_nutri
-    except Exception:
-        history_dict = {}
+    history_dict = _parse_daily_nutrition(current_user)
 
     target_date = data.log_date or str(date.today())
     if target_date > str(date.today()):
@@ -69,7 +62,7 @@ def save_nutrition_log(
     if calories <= 0:
         calories = (data.protein * 4) + (data.carbs * 4) + (data.fat * 9)
 
-    history_dict[target_date] = {
+    saved_entry = {
         "calories": calories,
         "protein": data.protein,
         "carbs": data.carbs,
@@ -77,15 +70,23 @@ def save_nutrition_log(
         "notes": data.notes or "",
         "updated_at": str(datetime.now()),
     }
+    history_dict[target_date] = saved_entry
 
     conn = get_db()
-    conn.execute(
-        "UPDATE users SET daily_nutrition = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-        (json.dumps(history_dict, ensure_ascii=False), current_user["id"]),
-    )
-    conn.commit()
-    conn.close()
-    return {"success": True, "message": "Beslenme verisi kaydedildi"}
+    try:
+        conn.execute(
+            "UPDATE users SET daily_nutrition = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (json.dumps(history_dict, ensure_ascii=False), current_user["id"]),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return {
+        "success": True,
+        "message": "Beslenme verisi kaydedildi",
+        "date": target_date,
+        "log": saved_entry,
+    }
 
 
 @router.put("/log")
@@ -106,11 +107,7 @@ def update_nutrition_log(
     if target_day > date.today():
         raise HTTPException(status_code=400, detail="Gelecek gün için kayıt güncellenemez")
 
-    raw_nutri = current_user.get("daily_nutrition", "{}")
-    try:
-        history_dict = json.loads(raw_nutri) if isinstance(raw_nutri, str) else raw_nutri
-    except Exception:
-        history_dict = {}
+    history_dict = _parse_daily_nutrition(current_user)
 
     if original_day.isoformat() not in history_dict:
         raise HTTPException(status_code=404, detail="Düzenlenecek beslenme kaydı bulunamadı")
@@ -148,20 +145,18 @@ def delete_nutrition_log(
     log_date: str = Query(...),
     user: dict = Depends(_resolve_current_user),
 ):
-    raw_nutri = user.get("daily_nutrition", "{}")
-    try:
-        history_dict = json.loads(raw_nutri) if isinstance(raw_nutri, str) else raw_nutri
-    except Exception:
-        history_dict = {}
+    history_dict = _parse_daily_nutrition(user)
 
     if log_date in history_dict:
         del history_dict[log_date]
         conn = get_db()
-        conn.execute(
-            "UPDATE users SET daily_nutrition = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-            (json.dumps(history_dict, ensure_ascii=False), user["id"]),
-        )
-        conn.commit()
-        conn.close()
+        try:
+            conn.execute(
+                "UPDATE users SET daily_nutrition = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (json.dumps(history_dict, ensure_ascii=False), user["id"]),
+            )
+            conn.commit()
+        finally:
+            conn.close()
         return {"success": True, "message": "Beslenme kaydı silindi"}
     return {"success": False, "message": "Kayıt bulunamadı"}

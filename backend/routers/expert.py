@@ -7,7 +7,7 @@ import re
 import secrets
 from collections import defaultdict
 
-from fastapi import APIRouter, Depends, HTTPException, Body
+from fastapi import APIRouter, Depends, HTTPException, Body, Query
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +58,7 @@ from models.schemas import (
     ExpertInjuryDataRequest,
     ExpertGoalsDataRequest,
     ExpertDomsDataRequest,
+    ExpertDomsBatchDataRequest,
     ExpertDomsEntryUpdateRequest,
     ExpertGymDataRequest,
     ExpertEquipmentPreferencesRequest,
@@ -647,13 +648,17 @@ def save_expert_data_rpe_checkin(
 
 
 @router.get("/api/expert-data")
-def get_expert_data(user: dict = Depends(_resolve_current_user)):
+def get_expert_data(
+    include_sessions: bool = Query(True),
+    user: dict = Depends(_resolve_current_user),
+):
     """Yalnızca veri toplama ekranının tek profil kaydını ve kataloglarını döndürür."""
-    return _expert_data_state(user)
+    return _expert_data_state(user, include_sessions=include_sessions)
 
 
 @router.put("/api/expert-data/goals")
 def save_expert_goals(data: ExpertGoalsDataRequest = Body(...),
+                      include_sessions: bool = Query(True),
                       user: dict = Depends(_resolve_current_user)):
     primary_goal = str(data.primary_goal or "").strip()
     if primary_goal not in PRIMARY_GOALS:
@@ -681,12 +686,69 @@ def save_expert_goals(data: ExpertGoalsDataRequest = Body(...),
         _save_expert_data_profile(conn, user["id"], profile)
     finally:
         conn.close()
-    return _expert_data_state(user)
+    return _expert_data_state(user, refresh_account=True, include_sessions=include_sessions)
+
+
+@router.put("/api/expert-data/doms/batch")
+def upsert_expert_doms_batch(
+    data: ExpertDomsBatchDataRequest = Body(...),
+    include_sessions: bool = Query(True),
+    user: dict = Depends(_resolve_current_user),
+):
+    """Birden fazla kas grubunun bugünkü ağrı bildirimini tek DB işleminde kaydeder."""
+    items = list(data.items or [])
+    if not items or len(items) > 50:
+        raise HTTPException(
+            status_code=400,
+            detail="Toplu kas ağrısı kaydı 1 ile 50 arasında öğe içermelidir.",
+        )
+
+    normalized_updates: list[tuple[str, dict]] = []
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    for item in items:
+        muscle = normalize_detailed_muscle(item.muscle_group)
+        if not muscle:
+            raise HTTPException(status_code=400, detail="Geçerli bir kas grubu seçin.")
+        if not 0 <= int(item.severity) <= 5:
+            raise HTTPException(status_code=400, detail="Kas ağrısı değeri 0 ile 5 arasında olmalıdır.")
+        normalized_updates.append((
+            muscle,
+            {
+                "muscle_group": muscle,
+                "severity": int(item.severity),
+                "notes": str(item.notes or "").strip()[:500],
+                "updated_at": now_iso,
+            },
+        ))
+
+    report_date = date.today().isoformat()
+    updated_muscles = {muscle for muscle, _ in normalized_updates}
+    deduped_entries: dict[str, dict] = {}
+    for muscle, entry in normalized_updates:
+        deduped_entries[muscle] = entry
+
+    conn = get_db()
+    try:
+        profile = _expert_data_profile(conn, user["id"])
+        daily = profile.get("doms_daily") or {}
+        same_day = daily.get(report_date) if isinstance(daily.get(report_date), list) else []
+        kept = [
+            entry for entry in same_day
+            if normalize_detailed_muscle((entry or {}).get("muscle_group")) not in updated_muscles
+        ]
+        kept.extend(deduped_entries.values())
+        daily[report_date] = kept
+        profile["doms_daily"] = daily
+        _save_expert_data_profile(conn, user["id"], profile)
+    finally:
+        conn.close()
+    return _expert_data_state(user, refresh_account=True, include_sessions=include_sessions)
 
 
 @router.post("/api/expert-system/doms")
 @router.put("/api/expert-data/doms")
 def upsert_expert_doms(data: ExpertDomsDataRequest = Body(...),
+                       include_sessions: bool = Query(True),
                        user: dict = Depends(_resolve_current_user)):
     """Bugün ve aynı kas grubu için önceki ağrı bildirimini değiştirir."""
     muscle = normalize_detailed_muscle(data.muscle_group)
@@ -715,7 +777,7 @@ def upsert_expert_doms(data: ExpertDomsDataRequest = Body(...),
         _save_expert_data_profile(conn, user["id"], profile)
     finally:
         conn.close()
-    return _expert_data_state(user)
+    return _expert_data_state(user, refresh_account=True, include_sessions=include_sessions)
 
 
 @router.put("/api/expert-system/doms/{report_date}/{muscle_group}")
@@ -724,6 +786,7 @@ def update_expert_doms_entry(
     report_date: str,
     muscle_group: str,
     data: ExpertDomsEntryUpdateRequest = Body(...),
+    include_sessions: bool = Query(True),
     user: dict = Depends(_resolve_current_user),
 ):
     target_date = _expert_date(report_date)
@@ -759,7 +822,7 @@ def update_expert_doms_entry(
         _save_expert_data_profile(conn, user["id"], profile)
     finally:
         conn.close()
-    return _expert_data_state(user)
+    return _expert_data_state(user, refresh_account=True, include_sessions=include_sessions)
 
 
 @router.delete("/api/expert-system/doms/{report_date}/{muscle_group}")
@@ -767,6 +830,7 @@ def update_expert_doms_entry(
 def delete_expert_doms_entry(
     report_date: str,
     muscle_group: str,
+    include_sessions: bool = Query(True),
     user: dict = Depends(_resolve_current_user),
 ):
     target_date = _expert_date(report_date)
@@ -793,12 +857,13 @@ def delete_expert_doms_entry(
         _save_expert_data_profile(conn, user["id"], profile)
     finally:
         conn.close()
-    return _expert_data_state(user)
+    return _expert_data_state(user, refresh_account=True, include_sessions=include_sessions)
 
 
 @router.post("/api/expert-system/gyms")
 @router.post("/api/expert-data/gyms")
 def create_expert_gym(data: ExpertGymDataRequest = Body(...),
+                      include_sessions: bool = Query(True),
                       user: dict = Depends(_resolve_current_user)):
     name = str(data.name or "").strip()
     if not 2 <= len(name) <= 80:
@@ -826,12 +891,13 @@ def create_expert_gym(data: ExpertGymDataRequest = Body(...),
         _save_expert_data_profile(conn, user["id"], profile)
     finally:
         conn.close()
-    return _expert_data_state(user)
+    return _expert_data_state(user, refresh_account=True, include_sessions=include_sessions)
 
 
 @router.put("/api/expert-system/gyms/{gym_id}")
 @router.put("/api/expert-data/gyms/{gym_id}")
 def update_expert_gym(gym_id: str, data: ExpertGymDataRequest = Body(...),
+                      include_sessions: bool = Query(True),
                       user: dict = Depends(_resolve_current_user)):
     name = str(data.name or "").strip()
     if not 2 <= len(name) <= 80:
@@ -855,12 +921,12 @@ def update_expert_gym(gym_id: str, data: ExpertGymDataRequest = Body(...),
         _save_expert_data_profile(conn, user["id"], profile)
     finally:
         conn.close()
-    return _expert_data_state(user)
+    return _expert_data_state(user, refresh_account=True, include_sessions=include_sessions)
 
 
 @router.delete("/api/expert-system/gyms/{gym_id}")
 @router.delete("/api/expert-data/gyms/{gym_id}")
-def delete_expert_gym(gym_id: str, user: dict = Depends(_resolve_current_user)):
+def delete_expert_gym(gym_id: str, include_sessions: bool = Query(True), user: dict = Depends(_resolve_current_user)):
     conn = get_db()
     try:
         profile = _expert_data_profile(conn, user["id"])
@@ -887,11 +953,11 @@ def delete_expert_gym(gym_id: str, user: dict = Depends(_resolve_current_user)):
         _save_expert_data_profile(conn, user["id"], profile)
     finally:
         conn.close()
-    return _expert_data_state(user)
+    return _expert_data_state(user, refresh_account=True, include_sessions=include_sessions)
 
 
 @router.put("/api/expert-data/equipment-preferences")
-def save_expert_equipment_preferences(data: ExpertEquipmentPreferencesRequest = Body(...), user: dict = Depends(_resolve_current_user)):
+def save_expert_equipment_preferences(data: ExpertEquipmentPreferencesRequest = Body(...), include_sessions: bool = Query(True), user: dict = Depends(_resolve_current_user)):
     preferred = _clean_gym_equipment(data.preferred_equipment)
     conn = get_db()
     try:
@@ -904,11 +970,11 @@ def save_expert_equipment_preferences(data: ExpertEquipmentPreferencesRequest = 
         conn.commit()
     finally:
         conn.close()
-    return _expert_data_state(user)
+    return _expert_data_state(user, refresh_account=True, include_sessions=include_sessions)
 
 
 @router.put("/api/expert-data/movement-preferences")
-def save_expert_movement_preferences(data: ExpertMovementPreferencesRequest = Body(...), user: dict = Depends(_resolve_current_user)):
+def save_expert_movement_preferences(data: ExpertMovementPreferencesRequest = Body(...), include_sessions: bool = Query(True), user: dict = Depends(_resolve_current_user)):
     known_ids = {str(item.get("id")) for item in EXERCISE_POOL if isinstance(item, dict) and item.get("id") and not is_expert_catalog_excluded(item)}
     avoided = []
     for value in data.avoid_exercise_ids:
@@ -935,7 +1001,7 @@ def save_expert_movement_preferences(data: ExpertMovementPreferencesRequest = Bo
         conn.commit()
     finally:
         conn.close()
-    return _expert_data_state(user)
+    return _expert_data_state(user, refresh_account=True, include_sessions=include_sessions)
 
 
 @router.get("/api/expert-data/exercise-alternatives/{exercise_id}")
@@ -1034,6 +1100,7 @@ def replace_expert_recommendation_exercise(data: dict = Body(...), user: dict = 
 @router.post("/api/expert-system/injuries")
 @router.post("/api/expert-data/injuries")
 def create_expert_injury(data: ExpertInjuryDataRequest = Body(...),
+                         include_sessions: bool = Query(True),
                          user: dict = Depends(_resolve_current_user)):
     injury = _validate_injury_payload(data)
     injury["id"] = "inj_" + secrets.token_hex(6)
@@ -1047,12 +1114,13 @@ def create_expert_injury(data: ExpertInjuryDataRequest = Body(...),
         _save_expert_data_profile(conn, user["id"], profile)
     finally:
         conn.close()
-    return _expert_data_state(user)
+    return _expert_data_state(user, refresh_account=True, include_sessions=include_sessions)
 
 
 @router.put("/api/expert-system/injuries/{injury_id}")
 @router.put("/api/expert-data/injuries/{injury_id}")
 def update_expert_injury(injury_id: str, data: ExpertInjuryDataRequest = Body(...),
+                         include_sessions: bool = Query(True),
                          user: dict = Depends(_resolve_current_user)):
     conn = get_db()
     try:
@@ -1070,12 +1138,12 @@ def update_expert_injury(injury_id: str, data: ExpertInjuryDataRequest = Body(..
         _save_expert_data_profile(conn, user["id"], profile)
     finally:
         conn.close()
-    return _expert_data_state(user)
+    return _expert_data_state(user, refresh_account=True, include_sessions=include_sessions)
 
 
 @router.delete("/api/expert-system/injuries/{injury_id}")
 @router.delete("/api/expert-data/injuries/{injury_id}")
-def delete_expert_injury(injury_id: str, user: dict = Depends(_resolve_current_user)):
+def delete_expert_injury(injury_id: str, include_sessions: bool = Query(True), user: dict = Depends(_resolve_current_user)):
     conn = get_db()
     try:
         profile = _expert_data_profile(conn, user["id"])
@@ -1087,11 +1155,12 @@ def delete_expert_injury(injury_id: str, user: dict = Depends(_resolve_current_u
         _save_expert_data_profile(conn, user["id"], profile)
     finally:
         conn.close()
-    return _expert_data_state(user)
+    return _expert_data_state(user, refresh_account=True, include_sessions=include_sessions)
 
 
 @router.post("/api/expert-data/reset-legacy")
 def reset_legacy_expert_data(data: ExpertLegacyResetRequest = Body(...),
+                             include_sessions: bool = Query(True),
                              user: dict = Depends(_resolve_current_user)):
     if str(data.confirmation or "").strip() != "UZMAN VERİLERİNİ SIFIRLA":
         raise HTTPException(status_code=400, detail="Sıfırlama onayı geçersiz.")
@@ -1132,7 +1201,7 @@ def reset_legacy_expert_data(data: ExpertLegacyResetRequest = Body(...),
         conn.commit()
     finally:
         conn.close()
-    return _expert_data_state(user)
+    return _expert_data_state(user, refresh_account=True, include_sessions=include_sessions)
 
 
 # ═══════════════════════════════════════════════

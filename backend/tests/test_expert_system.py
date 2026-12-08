@@ -136,3 +136,33 @@ def test_expert_history_context_with_workouts():
     assert isinstance(context["sets_by_muscle"], dict)
 
 
+def test_expert_data_include_sessions_false_and_doms_batch(client, auth_headers):
+    """include_sessions=false parametresi ve toplu DOMS kaydı ucunun doğru çalıştığını doğrular."""
+    res = client.get("/api/expert-data?include_sessions=false", headers=auth_headers)
+    assert res.status_code == 200
+    data = res.json()
+    assert data["success"] is True
+    assert data["sessions"] == []
+    assert "catalog" in data
+
+    batch_res = client.put(
+        "/api/expert-data/doms/batch?include_sessions=false",
+        json={
+            "items": [
+                {"muscle_group": "chest", "severity": 4, "notes": "Yoğun bench"},
+                {"muscle_group": "lats", "severity": 2, "notes": ""},
+            ]
+        },
+        headers=auth_headers,
+    )
+    assert batch_res.status_code == 200
+    batch_data = batch_res.json()
+    assert batch_data["sessions"] == []
+    assert batch_data["doms_daily"]
+    today_entries = list(batch_data["doms_daily"].values())[0]
+    muscles = {item["muscle_group"]: item["severity"] for item in today_entries}
+    assert muscles.get("chest") == 4
+    assert muscles.get("lats") == 2
+    assert len(muscles) >= 2
+
+

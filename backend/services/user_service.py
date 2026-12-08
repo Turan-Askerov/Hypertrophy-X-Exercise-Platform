@@ -51,35 +51,44 @@ def get_user_by_username(username: str):
     return None
 
 
-def get_user_by_id(user_id: int):
-    conn = get_db()
-    row = conn.execute("""
-        SELECT u.id, u.username, COALESCE(u.email, ap.email, '') as email,
-               COALESCE(NULLIF(u.nickname, ''), NULLIF(ap.nickname, ''), '') as nickname,
-               COALESCE(NULLIF(u.avatar_url, ''), NULLIF(ap.avatar_url, ''), '') as avatar_url,
-               u.password_hash, u.password_salt, u.role, u.is_active, u.is_admin, u.created_at, u.updated_at,
-               COALESCE(u.password_changed_at, u.created_at) as password_changed_at,
-               COALESCE(u.email_changed_at, u.created_at) as email_changed_at,
-               COALESCE(ap.age, u.age) as age,
-               COALESCE(ap.gender, u.gender) as gender,
-               COALESCE(ap.height, u.height) as height,
-               COALESCE(ap.weight, u.weight) as weight,
-               COALESCE(ap.target_weight, u.target_weight) as target_weight,
-               COALESCE(ap.fitness_level, u.fitness_level) as fitness_level,
-               COALESCE(ap.goal, u.goal) as goal,
-               COALESCE(ap.days_per_week, u.days_per_week) as days_per_week,
-               COALESCE(ap.session_time_mins, u.session_time_mins) as session_time_mins,
-               COALESCE(ap.stagnation_detected, u.stagnation_detected) as stagnation_detected,
-               COALESCE(NULLIF(u.custom_split, '[]'), NULLIF(ap.custom_split, '[]'), '[]') as custom_split,
-               COALESCE(NULLIF(u.dashboard_preferences, '{}'), NULLIF(ap.dashboard_preferences, '{}'), '{}') as dashboard_preferences,
-               COALESCE(NULLIF(u.daily_nutrition, '{}'), NULLIF(ap.daily_nutrition, '{}'), '{}') as daily_nutrition,
-               ar.role_title as admin_role_title, ar.permissions_json as admin_permissions
-        FROM users u
-        LEFT JOIN athlete_profiles ap ON u.id = ap.user_id
-        LEFT JOIN admin_roles ar ON u.id = ar.user_id
-        WHERE u.id = ?
-    """, (user_id,)).fetchone()
-    conn.close()
+def get_user_by_id(user_id: int, *, include_avatar: bool = True, conn=None):
+    own_conn = conn is None
+    db = get_db() if own_conn else conn
+    avatar_expr = (
+        "COALESCE(NULLIF(u.avatar_url, ''), NULLIF(ap.avatar_url, ''), '') as avatar_url"
+        if include_avatar
+        else "'' as avatar_url"
+    )
+    try:
+        row = db.execute(f"""
+            SELECT u.id, u.username, COALESCE(u.email, ap.email, '') as email,
+                   COALESCE(NULLIF(u.nickname, ''), NULLIF(ap.nickname, ''), '') as nickname,
+                   {avatar_expr},
+                   u.password_hash, u.password_salt, u.role, u.is_active, u.is_admin, u.created_at, u.updated_at,
+                   COALESCE(u.password_changed_at, u.created_at) as password_changed_at,
+                   COALESCE(u.email_changed_at, u.created_at) as email_changed_at,
+                   COALESCE(ap.age, u.age) as age,
+                   COALESCE(ap.gender, u.gender) as gender,
+                   COALESCE(ap.height, u.height) as height,
+                   COALESCE(ap.weight, u.weight) as weight,
+                   COALESCE(ap.target_weight, u.target_weight) as target_weight,
+                   COALESCE(ap.fitness_level, u.fitness_level) as fitness_level,
+                   COALESCE(ap.goal, u.goal) as goal,
+                   COALESCE(ap.days_per_week, u.days_per_week) as days_per_week,
+                   COALESCE(ap.session_time_mins, u.session_time_mins) as session_time_mins,
+                   COALESCE(ap.stagnation_detected, u.stagnation_detected) as stagnation_detected,
+                   COALESCE(NULLIF(u.custom_split, '[]'), NULLIF(ap.custom_split, '[]'), '[]') as custom_split,
+                   COALESCE(NULLIF(u.dashboard_preferences, '{{}}'), NULLIF(ap.dashboard_preferences, '{{}}'), '{{}}') as dashboard_preferences,
+                   COALESCE(NULLIF(u.daily_nutrition, '{{}}'), NULLIF(ap.daily_nutrition, '{{}}'), '{{}}') as daily_nutrition,
+                   ar.role_title as admin_role_title, ar.permissions_json as admin_permissions
+            FROM users u
+            LEFT JOIN athlete_profiles ap ON u.id = ap.user_id
+            LEFT JOIN admin_roles ar ON u.id = ar.user_id
+            WHERE u.id = ?
+        """, (user_id,)).fetchone()
+    finally:
+        if own_conn:
+            db.close()
     if row:
         d = dict(row)
         if d.get("role") == "admin" or d.get("is_admin"):

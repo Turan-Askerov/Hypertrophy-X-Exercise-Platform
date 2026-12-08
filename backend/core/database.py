@@ -1,7 +1,10 @@
 """Hypertrophy-X veritabanı bağlantı yöneticisi (SQLite ve PostgreSQL desteği)."""
 import logging
 import os
+import queue
 import sqlite3
+import threading
+import time
 
 try:
     import psycopg
@@ -69,11 +72,70 @@ class PostgreSQLCursor:
         return getattr(self._cursor, "lastrowid", None)
 
 
+_PG_POOL_MAX_SIZE = 8
+_PG_POOL_MAX_IDLE_SECONDS = 240.0
+_pg_pool: queue.LifoQueue = queue.LifoQueue(maxsize=_PG_POOL_MAX_SIZE)
+_pg_pool_lock = threading.Lock()
+
+
+def _close_raw_pg_connection(raw_conn) -> None:
+    if raw_conn is None:
+        return
+    try:
+        if not raw_conn.closed:
+            raw_conn.close()
+    except Exception:
+        pass
+
+
+def _acquire_pg_connection():
+    while True:
+        try:
+            with _pg_pool_lock:
+                raw_conn, last_used_ts = _pg_pool.get_nowait()
+        except queue.Empty:
+            break
+
+        if (
+            raw_conn is None
+            or raw_conn.closed
+            or getattr(raw_conn, "broken", False)
+            or (time.monotonic() - last_used_ts) > _PG_POOL_MAX_IDLE_SECONDS
+        ):
+            _close_raw_pg_connection(raw_conn)
+            continue
+        return raw_conn
+
+    return psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=8)
+
+
+def _release_pg_connection(raw_conn) -> None:
+    if raw_conn is None or raw_conn.closed or getattr(raw_conn, "broken", False):
+        _close_raw_pg_connection(raw_conn)
+        return
+
+    try:
+        info = getattr(raw_conn, "info", None)
+        if info is not None and info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
+            raw_conn.rollback()
+    except Exception:
+        _close_raw_pg_connection(raw_conn)
+        return
+
+    try:
+        with _pg_pool_lock:
+            _pg_pool.put_nowait((raw_conn, time.monotonic()))
+    except queue.Full:
+        _close_raw_pg_connection(raw_conn)
+
+
 class PostgreSQLConnection:
     """Uygulamadaki mevcut get_db() sözleşmesini PostgreSQL için korur."""
 
-    def __init__(self, connection):
+    def __init__(self, connection, pooled: bool = False):
         self._connection = connection
+        self._pooled = pooled
+        self._closed = False
 
     def execute(self, query: str, params=None):
         q = query.replace("?", "%s")
@@ -93,16 +155,20 @@ class PostgreSQLConnection:
         self._connection.rollback()
 
     def close(self):
-        self._connection.close()
+        if self._closed:
+            return
+        self._closed = True
+        if self._pooled:
+            _release_pg_connection(self._connection)
+        else:
+            _close_raw_pg_connection(self._connection)
 
 
 def get_db():
     if DATABASE_BACKEND == "postgresql":
         if psycopg is None:
             raise RuntimeError("PostgreSQL için psycopg paketi yüklü olmalıdır.")
-        return PostgreSQLConnection(
-            psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=8)
-        )
+        return PostgreSQLConnection(_acquire_pg_connection(), pooled=True)
 
     target_path = os.getenv("DB_PATH", DB_PATH)
     conn = sqlite3.connect(target_path)

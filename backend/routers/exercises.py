@@ -1,4 +1,5 @@
 """Egzersiz kataloğu ve kas filtreleri API uç noktası."""
+from functools import lru_cache
 from fastapi import APIRouter
 from exercise_catalog import EXERCISE_POOL
 
@@ -116,11 +117,16 @@ def _enrich_exercise_pool(pool):
     return out
 
 
-@router.get("")
-@router.get("/")
-def get_exercises():
-    """Egzersiz havuzu ve kayıt ekranındaki ayrıntılı kas filtreleri."""
+@lru_cache(maxsize=1)
+def _cached_exercises_payload() -> dict:
     return {
         "exercises": _enrich_exercise_pool(EXERCISE_POOL),
         "muscle_groups": list(WORKOUT_UI_MUSCLE_GROUPS),
     }
+
+
+@router.get("")
+@router.get("/")
+def get_exercises():
+    """Egzersiz havuzu ve kayıt ekranındaki ayrıntılı kas filtreleri."""
+    return _cached_exercises_payload()

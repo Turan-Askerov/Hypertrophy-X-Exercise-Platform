@@ -122,6 +122,16 @@ def test_nickname_and_avatar_save_clear_and_validation(client):
     assert body["nickname"] == "Demir Bükücü"
     assert body["avatar_url"] == sample_avatar
 
+    # GET /api/user avatar_url döndürmeye devam etmeli; GET /api/expert-data çalışmalı
+    get_me = client.get("/api/user", headers=headers)
+    assert get_me.status_code == 200, get_me.text
+    assert get_me.json()["avatar_url"] == sample_avatar
+
+    expert_res = client.get("/api/expert-data", headers=headers)
+    assert expert_res.status_code == 200, expert_res.text
+    assert expert_res.json()["user"]["username"] == "avatar_nick_user"
+    assert len(expert_res.json()["catalog"]["exercise_preferences"]) > 0
+
     # Login username bozulmamış olmalı ve login yanıtı yeni alanları taşımalı
     relogin = client.post(
         "/api/auth/login",

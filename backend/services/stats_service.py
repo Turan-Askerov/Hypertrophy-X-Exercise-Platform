@@ -243,153 +243,130 @@ def _best_session_set(sets_list: list, metric_type: str) -> tuple[tuple[float, f
     return max(candidates, key=lambda entry: entry[0])
 
 
-def get_personal_records(workouts):
+def _resolve_entry_meta(entry: dict) -> tuple[Optional[dict], str, str, str, str]:
+    """Egzersiz girişinden kanonik id, görünen ad, kas grubu ve load_mode bilgisini tek seferde çözer."""
+    meta = _canonical_exercise_from_entry(entry)
+    record_id = (
+        meta["id"]
+        if meta
+        else _legacy_exercise_key(
+            entry.get("canonical_exercise_id") or entry.get("exercise_id"),
+            entry.get("legacy_exercise_name")
+            or entry.get("exercise_name")
+            or entry.get("name"),
+        )
+    )
+    display_name = (
+        meta["name"]
+        if meta
+        else str(
+            entry.get("legacy_exercise_name")
+            or entry.get("exercise_name")
+            or entry.get("name")
+            or "Bilinmeyen hareket"
+        )
+    )
+    if meta:
+        if (
+            meta.get("id", "").startswith("chin-up")
+            or (meta.get("analysis") or {}).get("family") == "chin_up"
+        ) and str(entry.get("muscle_group", "")).strip().lower() in {"biceps", "pazu"}:
+            muscle = "Biceps"
+        else:
+            muscle = _display_muscle_groups(meta, meta.get("analysis", {}))[0]
+    else:
+        m = entry.get("muscle_group", "Diğer")
+        trans = {"Back": "Sırt", "Chest": "Göğüs", "Shoulders": "Omuz", "Legs": "Bacak"}
+        muscle = trans.get(m, m)
+
+    load_mode = (
+        meta.get("analysis", {}).get("load_mode", "external_load")
+        if meta
+        else "external_load"
+    )
+    return meta, record_id, display_name, muscle, load_mode
+
+
+_TOP_PROGRESS_COMPOUND_KEYWORDS = (
+    "bench",
+    "squat",
+    "deadlift",
+    "overhead press",
+    "barbell row",
+    "bulgarian",
+    "pull ups",
+    "chin ups",
+)
+
+
+def get_progress_summaries(workouts, limit: Optional[int] = None) -> tuple[list, list]:
+    """Tek ortak egzersiz çözümleme geçişiyle hem kişisel rekorları hem en iyi ilerlemeleri hesaplar."""
+    if not workouts:
+        return [], []
+
     records = {}
     best_meta = {}
+    exercise_series = {}
+
     for workout in workouts:
         workout_date = workout.get("date", "")
         candidate_date_key = _record_date_sort_key(workout_date)
         for entry in workout.get("exercises", []):
-            meta = _canonical_exercise_from_entry(entry)
-            record_id = (
-                meta["id"]
-                if meta
-                else _legacy_exercise_key(
-                    entry.get("canonical_exercise_id") or entry.get("exercise_id"),
-                    entry.get("legacy_exercise_name")
-                    or entry.get("exercise_name")
-                    or entry.get("name"),
-                )
-            )
-            display_name = (
-                meta["name"]
-                if meta
-                else str(
-                    entry.get("legacy_exercise_name")
-                    or entry.get("exercise_name")
-                    or entry.get("name")
-                    or "Bilinmeyen hareket"
-                )
-            )
-            if meta:
-                if (meta.get("id", "").startswith("chin-up") or (meta.get("analysis") or {}).get("family") == "chin_up") and str(entry.get("muscle_group", "")).strip().lower() in {"biceps", "pazu"}:
-                    muscle = "Biceps"
-                else:
-                    muscle = _display_muscle_groups(meta, meta.get("analysis", {}))[0]
-            else:
-                m = entry.get("muscle_group", "Diğer")
-                trans = {"Back": "Sırt", "Chest": "Göğüs", "Shoulders": "Omuz", "Legs": "Bacak"}
-                muscle = trans.get(m, m)
-
-            load_mode = (
-                meta.get("analysis", {}).get("load_mode", "external_load")
-                if meta
-                else "external_load"
-            )
-            metric_type = "reps" if load_mode == "bodyweight" else "weight_kg"
             sets_list = entry.get("sets_data", [])
             if not sets_list:
                 continue
 
-            best_set = _best_session_set(sets_list, metric_type)
-            if best_set is None:
-                continue
-            best_score, best_weight, best_reps = best_set
-            best_value = best_reps if metric_type == "reps" else best_weight
+            meta, record_id, display_name, muscle, load_mode = _resolve_entry_meta(entry)
 
-            prev_meta = best_meta.get(record_id)
-            should_update = (
-                prev_meta is None
-                or best_score > prev_meta[0]
-                or (best_score == prev_meta[0] and candidate_date_key < prev_meta[1])
-            )
-            if should_update:
-                best_meta[record_id] = (best_score, candidate_date_key)
-                records[record_id] = {
-                    "exercise_id": record_id,
-                    "exercise": display_name,
-                    "muscle": muscle,
-                    "primary_muscles": (
-                        meta.get("analysis", {}).get("primary_muscles", [])
-                        if meta
-                        else (
-                            ["upper_back"]
-                            if "upper-back" in str(record_id).lower()
-                            or "upper back" in display_name.lower()
-                            else []
-                        )
-                    ),
-                    "category": meta.get("category", "") if meta else "",
-                    "record_value": best_value,
-                    "metric_type": metric_type,
-                    "max_weight": best_weight if metric_type == "weight_kg" else 0,
-                    "max_reps": best_reps,
-                    "date": workout_date,
-                }
-    return list(records.values())
-
-
-def get_top_progress(workouts, limit: Optional[int] = None) -> list:
-    if not workouts:
-        return []
-
-    exercise_series = {}
-    for workout in sorted(workouts, key=lambda x: x.get("date", "")):
-        d = workout.get("date", "")
-        for entry in workout.get("exercises", []):
-            meta = _canonical_exercise_from_entry(entry)
-            record_id = (
-                meta["id"]
-                if meta
-                else _legacy_exercise_key(
-                    entry.get("canonical_exercise_id") or entry.get("exercise_id"),
-                    entry.get("legacy_exercise_name")
-                    or entry.get("exercise_name")
-                    or entry.get("name"),
+            # 1) Kişisel Rekor (PR) hesabı
+            pr_metric_type = "reps" if load_mode == "bodyweight" else "weight_kg"
+            best_set = _best_session_set(sets_list, pr_metric_type)
+            if best_set is not None:
+                best_score, best_weight, best_reps = best_set
+                best_value = best_reps if pr_metric_type == "reps" else best_weight
+                prev_meta = best_meta.get(record_id)
+                should_update = (
+                    prev_meta is None
+                    or best_score > prev_meta[0]
+                    or (best_score == prev_meta[0] and candidate_date_key < prev_meta[1])
                 )
-            )
-            display_name = (
-                meta["name"]
-                if meta
-                else str(
-                    entry.get("legacy_exercise_name")
-                    or entry.get("exercise_name")
-                    or entry.get("name")
-                    or "Bilinmeyen hareket"
-                )
-            )
-            if meta:
-                if (meta.get("id", "").startswith("chin-up") or (meta.get("analysis") or {}).get("family") == "chin_up") and str(entry.get("muscle_group", "")).strip().lower() in {"biceps", "pazu"}:
-                    muscle = "Biceps"
-                else:
-                    muscle = _display_muscle_groups(meta, meta.get("analysis", {}))[0]
-            else:
-                m = entry.get("muscle_group", "Diğer")
-                trans = {"Back": "Sırt", "Chest": "Göğüs", "Shoulders": "Omuz", "Legs": "Bacak"}
-                muscle = trans.get(m, m)
+                if should_update:
+                    best_meta[record_id] = (best_score, candidate_date_key)
+                    records[record_id] = {
+                        "exercise_id": record_id,
+                        "exercise": display_name,
+                        "muscle": muscle,
+                        "primary_muscles": (
+                            meta.get("analysis", {}).get("primary_muscles", [])
+                            if meta
+                            else (
+                                ["upper_back"]
+                                if "upper-back" in str(record_id).lower()
+                                or "upper back" in display_name.lower()
+                                else []
+                            )
+                        ),
+                        "category": meta.get("category", "") if meta else "",
+                        "record_value": best_value,
+                        "metric_type": pr_metric_type,
+                        "max_weight": best_weight if pr_metric_type == "weight_kg" else 0,
+                        "max_reps": best_reps,
+                        "date": workout_date,
+                    }
 
+            # 2) En iyi ilerleme serisi biriktirme
             is_bw = (meta and meta.get("is_bodyweight") is True) or bool(
                 entry.get("is_bodyweight")
             )
-            load_mode = (
-                meta.get("analysis", {}).get("load_mode", "external_load")
-                if meta
-                else "external_load"
-            )
-            metric_type = (
+            tp_metric_type = (
                 "reps"
                 if (is_bw and load_mode != "bodyweight_plus_external")
                 else ("reps" if load_mode == "bodyweight" else "weight_kg")
             )
-
-            sets_list = entry.get("sets_data", [])
-            if not sets_list:
-                continue
-
             try:
                 best_val = max(
                     int(item.get("reps", 0))
-                    if metric_type == "reps"
+                    if tp_metric_type == "reps"
                     else float(item.get("weight_kg", 0))
                     for item in sets_list
                 )
@@ -404,27 +381,21 @@ def get_top_progress(workouts, limit: Optional[int] = None) -> list:
                     "exercise_id": record_id,
                     "exercise": display_name,
                     "muscle": muscle,
-                    "metric_type": metric_type,
+                    "metric_type": tp_metric_type,
                     "history": [],
                 }
-            exercise_series[record_id]["history"].append({"date": d, "value": best_val})
-
-    COMPOUND_KEYWORDS = [
-        "bench",
-        "squat",
-        "deadlift",
-        "overhead press",
-        "barbell row",
-        "bulgarian",
-        "pull ups",
-        "chin ups",
-    ]
+            exercise_series[record_id]["history"].append(
+                {"date": workout_date, "value": best_val}
+            )
 
     top_list = []
     for record_id, data in exercise_series.items():
         hist = data["history"]
         if len(hist) < 2:
             continue
+
+        # Python Timsort zaten artan veya azalan sıralı serilerde O(k) hızlıdır
+        hist.sort(key=lambda x: x.get("date", "") or "")
 
         first_entry = hist[0]
         first_val = first_entry["value"]
@@ -444,7 +415,7 @@ def get_top_progress(workouts, limit: Optional[int] = None) -> list:
         if has_increase and diff > 0 and first_val > 0:
             pct = round((diff / first_val) * 100, 1)
             name_lower = data["exercise"].lower()
-            is_compound = any(k in name_lower for k in COMPOUND_KEYWORDS)
+            is_compound = any(k in name_lower for k in _TOP_PROGRESS_COMPOUND_KEYWORDS)
             top_list.append({
                 "exercise_id": record_id,
                 "exercise": data["exercise"],
@@ -470,5 +441,16 @@ def get_top_progress(workouts, limit: Optional[int] = None) -> list:
         reverse=True,
     )
     if limit is not None:
-        return top_list[:limit]
+        top_list = top_list[:limit]
+
+    return list(records.values()), top_list
+
+
+def get_personal_records(workouts):
+    records, _ = get_progress_summaries(workouts)
+    return records
+
+
+def get_top_progress(workouts, limit: Optional[int] = None) -> list:
+    _, top_list = get_progress_summaries(workouts, limit=limit)
     return top_list

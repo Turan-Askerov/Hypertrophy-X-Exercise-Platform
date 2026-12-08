@@ -125,7 +125,7 @@ def _resolve_current_user(
     sub = payload.get("sub")
     if raw_uid is not None:
         try:
-            user = get_user_by_id(int(raw_uid))
+            user = get_user_by_id(int(raw_uid), include_avatar=False)
         except (TypeError, ValueError):
             raise HTTPException(status_code=401, detail="Geçersiz oturum bilgisi")
     elif sub:

@@ -287,6 +287,10 @@ class ExpertDomsDataRequest(BaseModel):
             return 0
 
 
+class ExpertDomsBatchDataRequest(BaseModel):
+    items: List[ExpertDomsDataRequest] = Field(default_factory=list)
+
+
 class ExpertDomsEntryUpdateRequest(BaseModel):
     severity: int
     notes: Optional[str] = ""

@@ -18,6 +18,7 @@ from models.schemas import (
     UserProfile,
 )
 from services.user_service import (
+    get_user_by_id,
     list_body_measurements,
     update_custom_session_types,
     update_user_profile,
@@ -35,6 +36,11 @@ router = APIRouter(prefix="/api/user", tags=["user"])
 @router.get("")
 @router.get("/")
 def get_user(user: dict = Depends(_resolve_current_user)):
+    full_user = get_user_by_id(user["id"], include_avatar=True)
+    if full_user:
+        full_user.pop("password_hash", None)
+        full_user.pop("password_salt", None)
+        return full_user
     return user
 
 

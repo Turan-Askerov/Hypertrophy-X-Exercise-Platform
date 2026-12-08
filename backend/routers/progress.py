@@ -16,8 +16,7 @@ from models.schemas import (
 from services.stats_service import (
     calculate_stats,
     generate_split,
-    get_personal_records,
-    get_top_progress,
+    get_progress_summaries,
 )
 from services.workout_service import (
     _canonical_exercise_from_entry,
@@ -338,11 +337,13 @@ def progress(user: dict = Depends(_resolve_current_user)):
         for k, v in sorted(weekly_avgs.items())
     ]
 
+    personal_records, top_progress = get_progress_summaries(workouts)
+
     return {
         "volume_timeline": volume_timeline,
         "weekly_averages": weekly_avg_data,
-        "personal_records": get_personal_records(workouts),
-        "top_progress": get_top_progress(workouts),
+        "personal_records": personal_records,
+        "top_progress": top_progress,
         "stats": calculate_stats(user)
     }
 
@@ -371,6 +372,7 @@ def get_exercise_chart_data(
     metric_label = "En yüksek tekrar" if metric_type == "reps" else "PR ağırlık (kg)"
     historical_name = str(exercise or exercise_id or "Eski hareket")
 
+    target_norm_name = _normalize_exercise_text(target["name"]) if target else ""
     labels, values, details = [], [], []
     workouts = sorted(get_workouts_by_user(user["id"]), key=lambda item: item["date"])
     for workout in workouts:
@@ -385,7 +387,7 @@ def get_exercise_chart_data(
                     entry_name = str(entry.get("legacy_exercise_name") or entry.get("exercise_name") or entry.get("name") or "").strip()
                     if entry_id and entry_id == target["id"]:
                         matched = True
-                    elif entry_name and _normalize_exercise_text(entry_name) == _normalize_exercise_text(target["name"]):
+                    elif entry_name and _normalize_exercise_text(entry_name) == target_norm_name:
                         matched = True
             elif _legacy_exercise_key(
                 entry.get("canonical_exercise_id") or entry.get("exercise_id"),
