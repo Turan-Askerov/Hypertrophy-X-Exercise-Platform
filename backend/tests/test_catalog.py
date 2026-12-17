@@ -1,6 +1,7 @@
 import pytest
 from exercise_catalog import EXERCISE_POOL
 from exercise_aliases import EXERCISE_ALIASES
+from expert_system.core import normalize_gym_equipment
 import main
 
 
@@ -16,6 +17,32 @@ def test_exercise_pool_integrity():
         assert "analysis" in ex
         assert ex["id"] not in ids, f"Tekrarlanan exercise id: {ex['id']}"
         ids.add(ex["id"])
+
+
+def test_row_machine_entry_and_aliases():
+    """Göğüs destekli Row Machine kaydı, ekipman eşlemesi ve Seated Row ayrımını doğrula."""
+    by_id = {ex["id"]: ex for ex in EXERCISE_POOL}
+    assert "row-machine" in by_id
+    row_machine = by_id["row-machine"]
+    assert row_machine["name"] == "Row Machine"
+    assert row_machine["muscle_group"] == "Back"
+    assert row_machine["analysis"]["variation"] == "chest_supported_machine"
+    assert row_machine["analysis"]["equipment"] == ["row_machine"]
+    assert row_machine["analysis"]["fatigue_cost"] == "low"
+
+    resolved_rm = main.resolve_exercise_metadata("row machine", "row machine")
+    assert resolved_rm is not None and resolved_rm["id"] == "row-machine"
+
+    resolved_csrm = main.resolve_exercise_metadata(
+        "chest supported row machine", "chest supported row machine"
+    )
+    assert resolved_csrm is not None and resolved_csrm["id"] == "row-machine"
+
+    resolved_cable = main.resolve_exercise_metadata("seated cable row", "seated cable row")
+    assert resolved_cable is not None and resolved_cable["id"] == "seated-row"
+
+    assert normalize_gym_equipment("row_machine") == "row_machine"
+    assert normalize_gym_equipment("seated_row_machine") == "row_machine"
 
 
 def test_exercise_aliases_resolve_valid():

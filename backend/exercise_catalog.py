@@ -181,6 +181,11 @@ EXERCISE_POOL = [
               secondary_muscles=["biceps", "rear_delts"], movement_pattern="horizontal_pull",
               equipment=["cable_row_machine"], load_mode="external_load", fatigue_cost="medium"),
 
+    _exercise("row-machine", "Row Machine", "Back", "compound", False,
+              family="row", variation="chest_supported_machine", primary_muscles=["upper_back", "lats"],
+              secondary_muscles=["biceps", "rear_delts"], movement_pattern="horizontal_pull",
+              equipment=["row_machine"], load_mode="external_load", fatigue_cost="low"),
+
     _exercise("upper-back-cable-row", "Upper Back Cable Row", "Back", "compound", False,
               family="row", variation="upper_back_cable", primary_muscles=["upper_back"],
               secondary_muscles=["biceps"], movement_pattern="horizontal_pull",

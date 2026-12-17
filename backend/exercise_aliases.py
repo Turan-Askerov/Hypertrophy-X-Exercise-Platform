@@ -255,4 +255,14 @@ EXERCISE_ALIASES = {
     'band 90 90 external rotation': 'band-90-90-external-rotation',
     'direnc bandi 90 90 external rotation': 'band-90-90-external-rotation',
     'direnc bandi 90 90 dis rotasyon': 'band-90-90-external-rotation',
+    # Göğüs destekli Row Machine eşlemeleri
+    'row machine': 'row-machine',
+    'seated row machine': 'row-machine',
+    'machine row': 'row-machine',
+    'chest supported row machine': 'row-machine',
+    'chest supported machine row': 'row-machine',
+    'iso lateral row': 'row-machine',
+    'iso lateral row machine': 'row-machine',
+    'plate loaded row': 'row-machine',
+    'plate loaded row machine': 'row-machine',
 }
