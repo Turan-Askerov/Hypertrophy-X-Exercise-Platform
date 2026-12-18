@@ -1,0 +1,17 @@
+venv/
+.venv/
+backend/hypertrophy.db
+backend/*.db
+.env
+backend/.env
+backend/admin.env
+.git/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+backend/tests/
+.pytest_cache/
+.vscode/
+.codebase-memory/
+*.md
+!docs/

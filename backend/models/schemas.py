@@ -16,6 +16,10 @@ class RegisterConfirmRequest(BaseModel):
     code: str
 
 
+class RefreshTokenRequest(BaseModel):
+    refresh_token: str
+
+
 class ForgotPasswordRequest(BaseModel):
     email_or_username: str
 
@@ -64,6 +68,7 @@ class UserProfile(BaseModel):
     goal: Optional[str] = None
     days_per_week: Optional[int] = None
     session_time_mins: Optional[int] = None
+    dashboard_preferences: Optional[str] = None
     new_password: Optional[str] = None
 
     @field_validator("nickname")

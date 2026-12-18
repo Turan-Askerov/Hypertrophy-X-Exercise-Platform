@@ -15,6 +15,8 @@ from core.email import mask_email, send_password_reset_email, send_security_code
 from core.security import (
     ADMIN_PASSWORD_HASH,
     _create_access_token,
+    _create_refresh_token,
+    _decode_refresh_token,
     _hash_password,
     _require_admin,
     _resolve_current_user,
@@ -27,6 +29,7 @@ from models.schemas import (
     ChangePasswordConfirmRequest,
     ChangePasswordRequest,
     ForgotPasswordRequest,
+    RefreshTokenRequest,
     RegisterConfirmRequest,
     ResetPasswordRequest,
     VerifyResetCodeRequest,
@@ -34,6 +37,7 @@ from models.schemas import (
 from services.user_service import (
     create_user,
     get_user_by_email_or_username,
+    get_user_by_id,
     get_user_by_username,
 )
 from services.verification_service import (
@@ -73,12 +77,14 @@ def confirm_user_registration(data: RegisterConfirmRequest = Body(...)):
     username = result["username"]
     user_info = get_user_by_username(username) or {"username": username, "role": "athlete"}
     token = _create_access_token(username, is_admin=False, user_id=user_info.get("id"))
+    refresh_token = _create_refresh_token(username, is_admin=False, user_id=user_info.get("id"))
     user_info.pop("password_hash", None)
     user_info.pop("password_salt", None)
     return {
         "success": True,
         "message": result.get("message", "Hesabınız başarıyla oluşturuldu!"),
         "token": token,
+        "refresh_token": refresh_token,
         "user": user_info,
         "username": username,
     }
@@ -90,12 +96,23 @@ def login(data: AuthRequest = Body(...)):
     if data.username == ADMIN_USERNAME:
         if ADMIN_PASSWORD_HASH and _verify_admin_password(data.password, ADMIN_PASSWORD_HASH):
             admin_row = get_user_by_username(ADMIN_USERNAME)
+            admin_uid = admin_row.get("id") if admin_row else None
             token = _create_access_token(
                 ADMIN_USERNAME,
                 is_admin=True,
-                user_id=admin_row.get("id") if admin_row else None,
+                user_id=admin_uid,
             )
-            return {"username": ADMIN_USERNAME, "is_admin": True, "token": token}
+            refresh_token = _create_refresh_token(
+                ADMIN_USERNAME,
+                is_admin=True,
+                user_id=admin_uid,
+            )
+            return {
+                "username": ADMIN_USERNAME,
+                "is_admin": True,
+                "token": token,
+                "refresh_token": refresh_token,
+            }
         raise HTTPException(status_code=401, detail="Admin şifresi hatalı")
 
     # ─── Normal kullanıcı ───
@@ -112,15 +129,66 @@ def login(data: AuthRequest = Body(...)):
     conn.close()
 
     # JWT token üret
+    athlete_uid = user.get("id") if isinstance(user, dict) else None
     token = _create_access_token(
         user["username"],
         is_admin=False,
-        user_id=user.get("id") if isinstance(user, dict) else None,
+        user_id=athlete_uid,
+    )
+    refresh_token = _create_refresh_token(
+        user["username"],
+        is_admin=False,
+        user_id=athlete_uid,
     )
 
     user.pop("password_hash", None)
     user.pop("password_salt", None)
-    return {**user, "token": token}
+    return {**user, "token": token, "refresh_token": refresh_token}
+
+
+@router.post("/refresh")
+def refresh_access_token(data: RefreshTokenRequest = Body(...)):
+    """Geçerli bir refresh token ile yeni erişim ve yenileme token'ı üretir."""
+    raw_token = str(data.refresh_token or "").strip()
+    if not raw_token:
+        raise HTTPException(status_code=401, detail="Geçersiz yenileme anahtarı")
+
+    payload = _decode_refresh_token(raw_token)
+    raw_uid = payload.get("uid")
+    sub = payload.get("sub")
+
+    if raw_uid is not None:
+        try:
+            user = get_user_by_id(int(raw_uid), include_avatar=False)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=401, detail="Geçersiz oturum bilgisi")
+    elif sub:
+        user = get_user_by_username(str(sub))
+    else:
+        raise HTTPException(status_code=401, detail="Geçersiz oturum bilgisi")
+
+    if not user:
+        raise HTTPException(status_code=401, detail="Kullanıcı bulunamadı")
+
+    if "is_active" in user and user.get("is_active") is not None and not bool(user.get("is_active")):
+        raise HTTPException(status_code=401, detail="Hesap devre dışı bırakılmış")
+
+    is_token_admin = bool(payload.get("is_admin"))
+    resolved_username = str(user.get("username") or "")
+    if is_token_admin and resolved_username != ADMIN_USERNAME:
+        raise HTTPException(status_code=401, detail="Geçersiz oturum")
+    if not is_token_admin and resolved_username == ADMIN_USERNAME:
+        raise HTTPException(status_code=401, detail="Geçersiz oturum")
+
+    db_is_admin = bool(user.get("is_admin", False))
+    if is_token_admin != db_is_admin:
+        raise HTTPException(status_code=401, detail="Geçersiz oturum")
+
+    uid = user.get("id")
+    return {
+        "token": _create_access_token(resolved_username, is_admin=db_is_admin, user_id=uid),
+        "refresh_token": _create_refresh_token(resolved_username, is_admin=db_is_admin, user_id=uid),
+    }
 
 
 @router.post("/change-password/request")

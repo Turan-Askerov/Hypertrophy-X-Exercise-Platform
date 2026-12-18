@@ -37,6 +37,7 @@ if not SECRET_KEY and not IS_PRODUCTION:
     SECRET_KEY = secrets.token_urlsafe(48)
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 24 * 60  # 24 saat
+REFRESH_TOKEN_EXPIRE_DAYS = max(1, int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "30")))
 
 CORS_ORIGIN = os.getenv("CORS_ORIGIN", "*").strip()
 CORS_ORIGINS = [origin.strip().rstrip("/") for origin in CORS_ORIGIN.split(",") if origin.strip()]
@@ -60,6 +61,11 @@ SMTP_USER = _clean_env_value(os.getenv("SMTP_USER", ""))
 SMTP_PASS = os.getenv("SMTP_PASS", "").replace(" ", "").strip()
 SMTP_FROM = _clean_env_value(os.getenv("SMTP_FROM", "")) or SMTP_USER or "noreply@hypertrophyx.com"
 ADMIN_SUPPORT_EMAIL = _clean_env_value(os.getenv("ADMIN_SUPPORT_EMAIL", "")) or SMTP_USER or SMTP_FROM
+
+# Sunucu taraflı AI Koç (Gemini proxy) yapılandırması
+GEMINI_API_KEY = _clean_env_value(os.getenv("GEMINI_API_KEY", ""))
+AI_COACH_GEMINI_MODEL = _clean_env_value(os.getenv("AI_COACH_GEMINI_MODEL", "")) or "gemini-2.5-flash-lite"
+AI_COACH_DAILY_LIMIT = max(1, int(os.getenv("AI_COACH_DAILY_LIMIT", "20")))
 
 
 def get_admin_support_email() -> str:
@@ -109,4 +115,15 @@ def validate_runtime_configuration() -> None:
 
     if errors:
         raise RuntimeError("Güvensiz production yapılandırması: " + " ".join(errors))
+
+    if not SMTP_USER or not SMTP_PASS:
+        log.warning(
+            "Production ortamında SMTP_USER veya SMTP_PASS tanımlı değil; "
+            "OTP ve güvenlik doğrulama e-postaları gönderilemeyecek (fail-closed)."
+        )
+    if not GEMINI_API_KEY:
+        log.warning(
+            "GEMINI_API_KEY tanımlı değil; /api/ai/coach/stream proxy uç noktası 503 dönecek. "
+            "Kullanıcılar ayarlardan kendi API anahtarlarıyla (BYOK) devam edebilir."
+        )
 

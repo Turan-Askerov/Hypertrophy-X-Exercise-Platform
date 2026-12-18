@@ -365,15 +365,40 @@ def update_user_profile(data: dict, user_ref: Union[int, str]):
     allowed = [
         'nickname', 'avatar_url', 'age', 'gender', 'height', 'weight',
         'target_weight', 'fitness_level', 'goal', 'days_per_week',
-        'session_time_mins', 'stagnation_detected', 'email',
+        'session_time_mins', 'stagnation_detected', 'email', 'dashboard_preferences',
     ]
     for key, val in data.items():
         if key in allowed and val is not None:
-            fields.append(f"{key}=?")
-            if key == "target_weight":
+            if key == "dashboard_preferences":
+                raw_prefs = str(val)
+                if len(raw_prefs.encode("utf-8")) > 32 * 1024:
+                    conn.close()
+                    raise HTTPException(
+                        status_code=400,
+                        detail="dashboard_preferences boyutu 32KB sınırını aşamaz",
+                    )
+                try:
+                    parsed_prefs = json.loads(raw_prefs)
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    conn.close()
+                    raise HTTPException(
+                        status_code=400,
+                        detail="dashboard_preferences geçerli bir JSON nesnesi olmalıdır",
+                    )
+                if not isinstance(parsed_prefs, dict):
+                    conn.close()
+                    raise HTTPException(
+                        status_code=400,
+                        detail="dashboard_preferences geçerli bir JSON nesnesi olmalıdır",
+                    )
+                fields.append(f"{key}=?")
+                values.append(json.dumps(parsed_prefs, ensure_ascii=False))
+            elif key == "target_weight":
+                fields.append(f"{key}=?")
                 num_val = float(val)
                 values.append(None if num_val <= 0 else round(num_val, 2))
             else:
+                fields.append(f"{key}=?")
                 values.append(val)
     if fields:
         cur = conn.cursor()

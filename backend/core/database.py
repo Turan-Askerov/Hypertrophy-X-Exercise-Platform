@@ -415,6 +415,15 @@ def init_db():
 
             CREATE INDEX IF NOT EXISTS idx_support_tickets_user_created
                 ON support_tickets (user_id, created_at DESC);
+
+            CREATE TABLE IF NOT EXISTS ai_coach_daily_usage (
+                user_id INTEGER NOT NULL,
+                usage_date TEXT NOT NULL,
+                message_count INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                PRIMARY KEY (user_id, usage_date),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
         """)
 
         # Eski SQLite dosyaları için geriye dönük sütun eklemeleri

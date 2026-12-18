@@ -19,8 +19,10 @@ from core.config import (
     ADMIN_USERNAME,
     ALGORITHM,
     BCRYPT_ROUNDS,
+    ENABLE_HSTS,
     LOGIN_RATE_LIMIT_MAX,
     LOGIN_RATE_LIMIT_WINDOW_SECONDS,
+    REFRESH_TOKEN_EXPIRE_DAYS,
     SECRET_KEY,
     TRUST_PROXY_HEADERS,
 )
@@ -94,16 +96,56 @@ def _create_access_token(
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
 
+def _create_refresh_token(
+    username: str,
+    is_admin: bool = False,
+    user_id: Optional[int] = None,
+) -> str:
+    now_utc = datetime.now(timezone.utc)
+    expire = now_utc + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
+    payload: dict = {
+        "sub": str(user_id) if user_id is not None else username,
+        "is_admin": is_admin,
+        "type": "refresh",
+        "exp": expire,
+    }
+    if user_id is not None:
+        payload["uid"] = int(user_id)
+    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+
+
 def _decode_token(token: str) -> dict:
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        return payload
     except ExpiredSignatureError:
         raise HTTPException(
             status_code=401, detail="Oturum süresi doldu, lütfen tekrar giriş yapın"
         )
     except JWTError:
         raise HTTPException(status_code=401, detail="Geçersiz oturum")
+
+    if payload.get("type") == "refresh":
+        raise HTTPException(
+            status_code=401,
+            detail="Yenileme anahtarı (refresh token) erişim anahtarı olarak kullanılamaz",
+        )
+    return payload
+
+
+def _decode_refresh_token(token: str) -> dict:
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+    except ExpiredSignatureError:
+        raise HTTPException(
+            status_code=401,
+            detail="Oturum yenileme süresi doldu, lütfen tekrar giriş yapın",
+        )
+    except JWTError:
+        raise HTTPException(status_code=401, detail="Geçersiz yenileme anahtarı")
+
+    if payload.get("type") != "refresh":
+        raise HTTPException(status_code=401, detail="Geçersiz yenileme anahtarı")
+    return payload
 
 
 _USER_LAST_SEEN: dict[Union[int, str], float] = {}
@@ -193,12 +235,17 @@ class AuthRateLimitMiddleware(BaseHTTPMiddleware):
     protected_paths = {
         "/api/auth/login",
         "/api/auth/register",
+        "/api/auth/register/confirm",
+        "/api/auth/refresh",
         "/api/auth/verify-reset-code",
         "/api/auth/forgot-password",
+        "/api/auth/reset-password",
+        "/api/auth/change-password",
         "/api/auth/change-password/request",
         "/api/auth/change-password/confirm",
         "/api/user/email/request-update",
         "/api/user/email/confirm-update",
+        "/api/user/delete-account/request",
         "/api/user/delete-account",
         "/api/user/me",
     }
@@ -252,4 +299,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers.setdefault(
             "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
         )
+        if ENABLE_HSTS:
+            response.headers.setdefault(
+                "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+            )
         return response

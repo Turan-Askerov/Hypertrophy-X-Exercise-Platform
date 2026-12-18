@@ -275,4 +275,13 @@ POSTGRES_SCHEMA_STATEMENTS = (
     """,
     "CREATE INDEX IF NOT EXISTS idx_support_tickets_status_created ON support_tickets (status, created_at DESC)",
     "CREATE INDEX IF NOT EXISTS idx_support_tickets_user_created ON support_tickets (user_id, created_at DESC)",
+    """
+    CREATE TABLE IF NOT EXISTS ai_coach_daily_usage (
+        user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        usage_date TEXT NOT NULL,
+        message_count INTEGER NOT NULL DEFAULT 0,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (user_id, usage_date)
+    )
+    """,
 )

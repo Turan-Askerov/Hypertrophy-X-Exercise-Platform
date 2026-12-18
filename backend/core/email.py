@@ -101,11 +101,22 @@ def send_security_code_email(
         "Bu kod 5 dakika boyunca geçerlidir.\n\nHypertrophy-X Ekibi"
     )
 
-    logger.info(
-        f"🔑 [GÜVENLİK KODU - {action_type.upper()}] Kullanıcı: {username} | E-posta: {to_email} | KOD: {code}"
-    )
+    if APP_ENV != "production":
+        logger.info(
+            f"🔑 [GÜVENLİK KODU - {action_type.upper()}] Kullanıcı: {username} | E-posta: {to_email} | KOD: {code}"
+        )
+    else:
+        logger.info(
+            f"🔑 [GÜVENLİK KODU - {action_type.upper()}] Kullanıcı: {username}"
+        )
 
     if not SMTP_USER or not SMTP_PASS:
+        if APP_ENV == "production":
+            logger.error(
+                f"Production ortamında SMTP_USER veya SMTP_PASS tanımlı değil; "
+                f"güvenlik kodu e-postası gönderilemedi ({action_type} / {username})."
+            )
+            return False
         logger.info(
             "SMTP_USER veya SMTP_PASS tanımlı olmadığı için e-posta gönderimi simüle edildi (Kod konsola yazıldı)."
         )
