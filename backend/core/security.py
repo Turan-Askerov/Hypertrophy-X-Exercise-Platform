@@ -8,7 +8,7 @@ from threading import Lock
 from typing import Optional, Union
 
 import bcrypt
-from fastapi import Header, HTTPException, Request
+from fastapi import Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from jose import ExpiredSignatureError, JWTError, jwt
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -155,7 +155,7 @@ def _resolve_current_user(
     authorization: str = Header(None),
     authorization_alt: str = Header(None, alias="Authorization"),
 ) -> dict:
-    from services.user_service import get_user_by_id, get_user_by_username
+    from services.user_service import get_auth_user_by_id, get_auth_user_by_username
 
     token_raw = authorization or authorization_alt
     if not token_raw:
@@ -167,12 +167,12 @@ def _resolve_current_user(
     sub = payload.get("sub")
     if raw_uid is not None:
         try:
-            user = get_user_by_id(int(raw_uid), include_avatar=False)
+            user = get_auth_user_by_id(int(raw_uid))
         except (TypeError, ValueError):
             raise HTTPException(status_code=401, detail="Geçersiz oturum bilgisi")
     elif sub:
         # Geriye dönük uyumluluk: uid içermeyen eski tokenlar için kullanıcı adıyla çözümleme
-        user = get_user_by_username(str(sub))
+        user = get_auth_user_by_username(str(sub))
     else:
         raise HTTPException(status_code=401, detail="Geçersiz oturum bilgisi")
 
@@ -196,6 +196,22 @@ def _resolve_current_user(
     user_clean.pop("password_hash", None)
     user_clean.pop("password_salt", None)
     return user_clean
+
+
+def _resolve_full_user(
+    auth_user: dict = Depends(_resolve_current_user),
+) -> dict:
+    """Profil/tercih/program verisi gerektiren uç noktalar için tam kullanıcı nesnesini yükler."""
+    from services.user_service import get_user_by_id
+
+    full_user = get_user_by_id(
+        int(auth_user["id"]), include_avatar=False, include_nutrition=False
+    )
+    if not full_user:
+        raise HTTPException(status_code=401, detail="Kullanıcı bulunamadı")
+    full_user.pop("password_hash", None)
+    full_user.pop("password_salt", None)
+    return full_user
 
 
 def _require_admin(user: dict) -> dict:

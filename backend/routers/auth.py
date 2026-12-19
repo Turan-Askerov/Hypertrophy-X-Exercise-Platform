@@ -334,10 +334,6 @@ def forgot_password(data: ForgotPasswordRequest = Body(...)):
         user_email = target.lower()
         conn = get_db()
         conn.execute("UPDATE users SET email = ? WHERE id = ?", (user_email, user["id"]))
-        conn.execute(
-            "UPDATE athlete_profiles SET email = ? WHERE user_id = ?",
-            (user_email, user["id"]),
-        )
         conn.commit()
         conn.close()
 

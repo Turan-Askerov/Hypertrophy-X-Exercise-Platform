@@ -7,7 +7,7 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 
 from core.database import get_db
-from core.security import _resolve_current_user
+from core.security import _resolve_current_user, _resolve_full_user
 from models.schemas import (
     AnalyzeRequest,
     CustomProgramRequest,
@@ -17,6 +17,11 @@ from services.stats_service import (
     calculate_stats,
     generate_split,
     get_progress_summaries,
+)
+from services.user_service import (
+    assemble_dashboard_preferences,
+    save_custom_split,
+    update_user_preference_field,
 )
 from services.workout_service import (
     _canonical_exercise_from_entry,
@@ -71,7 +76,7 @@ def _expert_active_program(conn, user_id: int) -> dict | None:
 @router.post("/analyze")
 def analyze(
     data: AnalyzeRequest = Body(...),
-    user: dict = Depends(_resolve_current_user),
+    user: dict = Depends(_resolve_full_user),
 ):
     stats = calculate_stats(user)
     split = generate_split(user.get("days_per_week", 4), user.get("goal", "bulk"))
@@ -96,7 +101,7 @@ def analyze(
 # DASHBOARD
 # ═══════════════════════════════════════════════
 @router.get("/dashboard")
-def dashboard(user: dict = Depends(_resolve_current_user)):
+def dashboard(user: dict = Depends(_resolve_full_user)):
     sync_result = _sync_programs_with_real_workouts(user["id"])
     if sync_result.get("changed"):
         user["custom_split"] = sync_result.get("custom_split", user.get("custom_split", "[]"))
@@ -462,23 +467,10 @@ def save_pr_targets(
             raise HTTPException(status_code=400, detail="PR hedefi 0 ile 2000 kg arasında olmalıdır")
         clean_targets[clean_name] = round(clean_target, 2)
 
-    preferences = _parse_dashboard_preferences(
-        current_user.get("dashboard_preferences", "{}")
-    )
-    preferences["pr_targets"] = clean_targets
-    preferences["schema_version"] = 1
-
     conn = get_db()
-    pref_json = json.dumps(preferences, ensure_ascii=False)
     try:
-        conn.execute(
-            "UPDATE users SET dashboard_preferences = ? WHERE id = ?",
-            (pref_json, current_user["id"]),
-        )
-        conn.execute(
-            "UPDATE athlete_profiles SET dashboard_preferences = ? WHERE user_id = ?",
-            (pref_json, current_user["id"]),
-        )
+        update_user_preference_field(conn, current_user["id"], "pr_targets_json", clean_targets)
+        preferences = assemble_dashboard_preferences(conn, current_user["id"])
         conn.commit()
     except Exception:
         conn.rollback()
@@ -507,20 +499,11 @@ def save_custom_program(
             week_list.append(d_dict)
         program_list.append(week_list)
 
-    program_json = json.dumps(program_list, ensure_ascii=False)
     now_iso = datetime.now().astimezone().isoformat()
-
-    preferences = _parse_dashboard_preferences(current_user.get("dashboard_preferences", "{}"))
-    preferences["custom_program_updated_at"] = now_iso
-    pref_json = json.dumps(preferences, ensure_ascii=False)
-
     conn = get_db()
-    cur = conn.cursor()
     try:
-        cur.execute("UPDATE users SET custom_split = ?, dashboard_preferences = ?, updated_at = ? WHERE id = ?",
-                    (program_json, pref_json, now_iso, current_user["id"]))
-        cur.execute("UPDATE athlete_profiles SET custom_split = ?, dashboard_preferences = ?, updated_at = ? WHERE user_id = ?",
-                    (program_json, pref_json, now_iso, current_user["id"]))
+        save_custom_split(conn, current_user["id"], program_list, updated_at_iso=now_iso)
+        preferences = assemble_dashboard_preferences(conn, current_user["id"])
         conn.commit()
         return {"success": True,
                 "message": f"{len(data.program)} Haftalık periyot başarıyla kaydedildi!",

@@ -67,6 +67,7 @@ secrets.json
 # ------------------------------------------------------------------------------
 *.db
 *.db-journal
+*.db.bak-*
 *.sqlite
 *.sqlite3
 hypertrophy.db

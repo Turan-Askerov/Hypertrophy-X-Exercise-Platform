@@ -173,6 +173,12 @@ def get_db():
     target_path = os.getenv("DB_PATH", DB_PATH)
     conn = sqlite3.connect(target_path)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 5000")
+    try:
+        conn.execute("PRAGMA journal_mode = WAL")
+    except sqlite3.OperationalError:
+        pass
     return conn
 
 
@@ -189,10 +195,24 @@ def init_db():
             CREATE TABLE IF NOT EXISTS users (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 username TEXT UNIQUE NOT NULL,
-                nickname TEXT NOT NULL DEFAULT '',
-                avatar_url TEXT NOT NULL DEFAULT '',
+                email TEXT NOT NULL DEFAULT '',
                 password_hash TEXT NOT NULL DEFAULT '',
                 password_salt TEXT NOT NULL DEFAULT '',
+                role TEXT NOT NULL DEFAULT 'athlete',
+                is_admin INTEGER NOT NULL DEFAULT 0,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                password_changed_at TEXT DEFAULT NULL,
+                email_changed_at TEXT DEFAULT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_users_email_lower
+                ON users (LOWER(email)) WHERE email != '';
+
+            CREATE TABLE IF NOT EXISTS athlete_profiles (
+                user_id INTEGER PRIMARY KEY,
+                nickname TEXT NOT NULL DEFAULT '',
                 age INTEGER NOT NULL DEFAULT 0,
                 gender TEXT NOT NULL DEFAULT 'male',
                 height REAL NOT NULL DEFAULT 170.0,
@@ -203,12 +223,66 @@ def init_db():
                 days_per_week INTEGER NOT NULL DEFAULT 4,
                 session_time_mins INTEGER NOT NULL DEFAULT 60,
                 stagnation_detected INTEGER NOT NULL DEFAULT 0,
-                custom_split TEXT NOT NULL DEFAULT '[]',
-                dashboard_preferences TEXT NOT NULL DEFAULT '{}',
                 created_at TEXT NOT NULL DEFAULT (datetime('now')),
                 updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-                password_changed_at TEXT DEFAULT NULL,
-                email_changed_at TEXT DEFAULT NULL
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS user_avatars (
+                user_id INTEGER PRIMARY KEY,
+                avatar_data TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS admin_roles (
+                user_id INTEGER PRIMARY KEY,
+                role_title TEXT NOT NULL DEFAULT 'Sistem Yöneticisi',
+                permissions_json TEXT NOT NULL DEFAULT '["all"]',
+                last_login TEXT DEFAULT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS training_programs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                source TEXT NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 0,
+                is_disabled INTEGER NOT NULL DEFAULT 0,
+                weeks_json TEXT NOT NULL DEFAULT '[]',
+                meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                UNIQUE(user_id, source),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS user_preferences (
+                user_id INTEGER PRIMARY KEY,
+                active_program_source TEXT NOT NULL DEFAULT '',
+                pr_targets_json TEXT NOT NULL DEFAULT '{}',
+                custom_session_types_json TEXT NOT NULL DEFAULT '[]',
+                exercise_preferences_json TEXT NOT NULL DEFAULT '{}',
+                equipment_preferences_json TEXT NOT NULL DEFAULT '{}',
+                notifications_json TEXT NOT NULL DEFAULT '{}',
+                extra_json TEXT NOT NULL DEFAULT '{}',
+                schema_version INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS expert_profiles (
+                user_id INTEGER PRIMARY KEY,
+                target_muscles_json TEXT NOT NULL DEFAULT '{}',
+                doms_daily_json TEXT NOT NULL DEFAULT '{}',
+                gym_equipment_json TEXT NOT NULL DEFAULT '[]',
+                injuries_json TEXT NOT NULL DEFAULT '[]',
+                rpe_checkins_json TEXT NOT NULL DEFAULT '[]',
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
 
             CREATE TABLE IF NOT EXISTS workouts (
@@ -225,50 +299,24 @@ def init_db():
                 total_volume REAL NOT NULL DEFAULT 0,
                 exercises TEXT NOT NULL DEFAULT '[]',
                 created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                FOREIGN KEY (user_id) REFERENCES users(id)
-            );
-
-            CREATE TABLE IF NOT EXISTS expert_profiles (
-                user_id INTEGER PRIMARY KEY,
-                target_muscles_json TEXT NOT NULL DEFAULT '{}',
-                doms_daily_json TEXT NOT NULL DEFAULT '{}',
-                gym_equipment_json TEXT NOT NULL DEFAULT '[]',
-                injuries_json TEXT NOT NULL DEFAULT '[]',
-                rpe_checkins_json TEXT NOT NULL DEFAULT '[]',
-                created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
 
-            CREATE TABLE IF NOT EXISTS athlete_profiles (
-                user_id INTEGER PRIMARY KEY,
-                age INTEGER NOT NULL DEFAULT 0,
-                gender TEXT NOT NULL DEFAULT 'male',
-                height REAL NOT NULL DEFAULT 170.0,
-                weight REAL NOT NULL DEFAULT 70.0,
-                target_weight REAL DEFAULT NULL,
-                nickname TEXT NOT NULL DEFAULT '',
-                avatar_url TEXT NOT NULL DEFAULT '',
-                fitness_level TEXT NOT NULL DEFAULT 'Beginner',
-                goal TEXT NOT NULL DEFAULT 'bulk',
-                days_per_week INTEGER NOT NULL DEFAULT 4,
-                session_time_mins INTEGER NOT NULL DEFAULT 60,
-                stagnation_detected INTEGER NOT NULL DEFAULT 0,
-                custom_split TEXT NOT NULL DEFAULT '[]',
-                dashboard_preferences TEXT NOT NULL DEFAULT '{}',
-                daily_nutrition TEXT NOT NULL DEFAULT '{}',
-                created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-            );
+            CREATE INDEX IF NOT EXISTS idx_workouts_user_date
+                ON workouts (user_id, date DESC);
 
-            CREATE TABLE IF NOT EXISTS admin_roles (
-                user_id INTEGER PRIMARY KEY,
-                role_title TEXT NOT NULL DEFAULT 'Sistem Yöneticisi',
-                permissions_json TEXT NOT NULL DEFAULT '["all"]',
-                last_login TEXT DEFAULT NULL,
+            CREATE TABLE IF NOT EXISTS nutrition_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                log_date TEXT NOT NULL,
+                calories REAL NOT NULL DEFAULT 0,
+                protein REAL NOT NULL DEFAULT 0,
+                carbs REAL NOT NULL DEFAULT 0,
+                fat REAL NOT NULL DEFAULT 0,
+                notes TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL DEFAULT (datetime('now')),
                 updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                UNIQUE(user_id, log_date),
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
 
@@ -369,7 +417,8 @@ def init_db():
                 status TEXT NOT NULL DEFAULT 'active',
                 created_at TEXT NOT NULL DEFAULT (datetime('now')),
                 updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+                FOREIGN KEY (source_session_id) REFERENCES ai_chat_sessions(id) ON DELETE SET NULL
             );
 
             CREATE INDEX IF NOT EXISTS idx_ai_coach_memories_user_status
@@ -387,9 +436,6 @@ def init_db():
                 UNIQUE(user_id, recorded_date),
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
-
-            CREATE INDEX IF NOT EXISTS idx_body_measurement_logs_user_date
-                ON body_measurement_logs (user_id, recorded_date ASC);
 
             CREATE TABLE IF NOT EXISTS support_tickets (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -426,24 +472,15 @@ def init_db():
             );
         """)
 
-        # Eski SQLite dosyaları için geriye dönük sütun eklemeleri
+        # Geriye dönük güvenli indeks temizliği ve eksik sütun eklemeleri (tekrarlı sütun eklemez)
         for statement in (
-            "ALTER TABLE users ADD COLUMN custom_split TEXT NOT NULL DEFAULT '[]'",
-            "ALTER TABLE users ADD COLUMN dashboard_preferences TEXT NOT NULL DEFAULT '{}'",
-            "ALTER TABLE users ADD COLUMN daily_nutrition TEXT NOT NULL DEFAULT '{}'",
-            "ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0",
+            "DROP INDEX IF EXISTS idx_body_measurement_logs_user_date",
+            "DROP INDEX IF EXISTS idx_pending_registrations_token",
             "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'athlete'",
             "ALTER TABLE users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1",
-            "ALTER TABLE users ADD COLUMN email TEXT DEFAULT ''",
-            "ALTER TABLE users ADD COLUMN nickname TEXT NOT NULL DEFAULT ''",
-            "ALTER TABLE users ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''",
-            "ALTER TABLE users ADD COLUMN target_weight REAL DEFAULT NULL",
+            "ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE users ADD COLUMN password_changed_at TEXT DEFAULT NULL",
             "ALTER TABLE users ADD COLUMN email_changed_at TEXT DEFAULT NULL",
-            "ALTER TABLE athlete_profiles ADD COLUMN email TEXT DEFAULT ''",
-            "ALTER TABLE athlete_profiles ADD COLUMN nickname TEXT NOT NULL DEFAULT ''",
-            "ALTER TABLE athlete_profiles ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''",
-            "ALTER TABLE athlete_profiles ADD COLUMN target_weight REAL DEFAULT NULL",
             "ALTER TABLE workouts ADD COLUMN gym_id TEXT DEFAULT NULL",
             "ALTER TABLE workouts ADD COLUMN gym_name TEXT DEFAULT ''",
             "ALTER TABLE workouts ADD COLUMN duration_seconds INTEGER NOT NULL DEFAULT 0",
@@ -484,38 +521,20 @@ def init_db():
         )
     conn.commit()
 
-    # Sporcu ve Admin profillerini senkronize et
+    # Sporcu ve Admin profillerini senkronize et (yalnızca eksik user_id satırları açılır)
     try:
         if DATABASE_BACKEND == "postgresql":
             cur.execute("""
-                INSERT INTO athlete_profiles (
-                    user_id, age, gender, height, weight, target_weight,
-                    nickname, avatar_url, fitness_level, goal,
-                    days_per_week, session_time_mins, stagnation_detected,
-                    custom_split, dashboard_preferences, daily_nutrition, created_at, updated_at
-                )
-                SELECT id, age, gender, height, weight, target_weight,
-                       nickname, avatar_url, fitness_level, goal,
-                       days_per_week, session_time_mins, stagnation_detected,
-                       custom_split, dashboard_preferences, daily_nutrition, created_at, updated_at
-                FROM users
+                INSERT INTO athlete_profiles (user_id)
+                SELECT id FROM users
                 WHERE (is_admin = 0 AND username != %s)
                 ON CONFLICT (user_id) DO NOTHING
             """, (ADMIN_USERNAME,))
             cur.execute("UPDATE users SET role = 'admin', is_admin = 1 WHERE username = %s", (ADMIN_USERNAME,))
         else:
             cur.execute("""
-                INSERT OR IGNORE INTO athlete_profiles (
-                    user_id, age, gender, height, weight, target_weight,
-                    nickname, avatar_url, fitness_level, goal,
-                    days_per_week, session_time_mins, stagnation_detected,
-                    custom_split, dashboard_preferences, daily_nutrition, created_at, updated_at
-                )
-                SELECT id, age, gender, height, weight, target_weight,
-                       nickname, avatar_url, fitness_level, goal,
-                       days_per_week, session_time_mins, stagnation_detected,
-                       custom_split, dashboard_preferences, daily_nutrition, created_at, updated_at
-                FROM users
+                INSERT OR IGNORE INTO athlete_profiles (user_id)
+                SELECT id FROM users
                 WHERE (is_admin = 0 AND username != ?)
             """, (ADMIN_USERNAME,))
             cur.execute("UPDATE users SET role = 'admin', is_admin = 1 WHERE username = ?", (ADMIN_USERNAME,))

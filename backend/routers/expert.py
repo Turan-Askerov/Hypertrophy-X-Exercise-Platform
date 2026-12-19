@@ -12,8 +12,11 @@ from fastapi import APIRouter, Depends, HTTPException, Body, Query
 logger = logging.getLogger(__name__)
 
 from core.database import get_db, DATABASE_BACKEND
-from core.security import _resolve_current_user
-from services.user_service import get_user_by_id
+from core.security import _resolve_current_user, _resolve_full_user
+from services.user_service import (
+    get_user_by_id,
+    update_user_preference_field,
+)
 from services.workout_service import (
     get_workouts_by_user,
     _iter_workout_exercises,
@@ -555,7 +558,7 @@ def reschedule_missed_expert_session(
 # UZMAN SİSTEMİ — VERİ TOPLAMA API'LERİ (/api/expert-data/...)
 # ═══════════════════════════════════════════════
 @router.get("/api/expert-data/analysis")
-def get_expert_data_analysis(user: dict = Depends(_resolve_current_user)):
+def get_expert_data_analysis(user: dict = Depends(_resolve_full_user)):
     return {"success": True, "analysis": _expert_data_analysis(user)}
 
 
@@ -596,7 +599,7 @@ def import_expert_recommendation(
 
 
 @router.put("/api/expert-data/recommendation/reorder")
-def reorder_expert_recommendation(data: dict = Body(...), user: dict = Depends(_resolve_current_user)):
+def reorder_expert_recommendation(data: dict = Body(...), user: dict = Depends(_resolve_full_user)):
     """Sabit Pazartesi–Pazar slotlarındaki içerikleri yer değiştirir ve GÜNCEL HAREKETLERİ kaydeder."""
     preferences = _parse_dashboard_preferences(dict(user).get("dashboard_preferences", "{}"))
     recommendation = preferences.get("expert_recommendation")
@@ -641,7 +644,7 @@ def reorder_expert_recommendation(data: dict = Body(...), user: dict = Depends(_
 @router.post("/api/expert-data/rpe-checkins")
 def save_expert_data_rpe_checkin(
     data: ExpertRpeDataRequest = Body(...),
-    user: dict = Depends(_resolve_current_user),
+    user: dict = Depends(_resolve_full_user),
 ):
     rpe = int(data.session_rpe)
     if not 1 <= rpe <= 10:
@@ -667,7 +670,7 @@ def save_expert_data_rpe_checkin(
 @router.get("/api/expert-data")
 def get_expert_data(
     include_sessions: bool = Query(True),
-    user: dict = Depends(_resolve_current_user),
+    user: dict = Depends(_resolve_full_user),
 ):
     """Yalnızca veri toplama ekranının tek profil kaydını ve kataloglarını döndürür."""
     return _expert_data_state(user, include_sessions=include_sessions)
@@ -978,12 +981,12 @@ def save_expert_equipment_preferences(data: ExpertEquipmentPreferencesRequest = 
     preferred = _clean_gym_equipment(data.preferred_equipment)
     conn = get_db()
     try:
-        row = conn.execute("SELECT dashboard_preferences FROM users WHERE id = ?", (user["id"],)).fetchone()
-        preferences = _parse_dashboard_preferences((dict(row) if row else {}).get("dashboard_preferences", "{}"))
-        preferences["equipment_preferences"] = {"preferred_equipment": preferred, "updated_at": datetime.now().isoformat(timespec="seconds")}
-        pref_json = json.dumps(preferences, ensure_ascii=False)
-        conn.execute("UPDATE users SET dashboard_preferences = ? WHERE id = ?", (pref_json, user["id"]))
-        conn.execute("UPDATE athlete_profiles SET dashboard_preferences = ? WHERE user_id = ?", (pref_json, user["id"]))
+        update_user_preference_field(
+            conn,
+            user["id"],
+            "equipment_preferences_json",
+            {"preferred_equipment": preferred, "updated_at": datetime.now().isoformat(timespec="seconds")},
+        )
         conn.commit()
     finally:
         conn.close()
@@ -1005,16 +1008,16 @@ def save_expert_movement_preferences(data: ExpertMovementPreferencesRequest = Bo
             preferred.append(exercise_id)
     conn = get_db()
     try:
-        row = conn.execute("SELECT dashboard_preferences FROM users WHERE id = ?", (user["id"],)).fetchone()
-        preferences = _parse_dashboard_preferences((dict(row) if row else {}).get("dashboard_preferences", "{}"))
-        preferences["exercise_preferences"] = {
-            "preferred_exercise_ids": preferred,
-            "avoid_exercise_ids": avoided,
-            "updated_at": datetime.now().isoformat(timespec="seconds"),
-        }
-        pref_json = json.dumps(preferences, ensure_ascii=False)
-        conn.execute("UPDATE users SET dashboard_preferences = ? WHERE id = ?", (pref_json, user["id"]))
-        conn.execute("UPDATE athlete_profiles SET dashboard_preferences = ? WHERE user_id = ?", (pref_json, user["id"]))
+        update_user_preference_field(
+            conn,
+            user["id"],
+            "exercise_preferences_json",
+            {
+                "preferred_exercise_ids": preferred,
+                "avoid_exercise_ids": avoided,
+                "updated_at": datetime.now().isoformat(timespec="seconds"),
+            },
+        )
         conn.commit()
     finally:
         conn.close()
@@ -1055,7 +1058,7 @@ def expert_exercise_alternatives(
 
 
 @router.put("/api/expert-data/recommendation/exercise-replace")
-def replace_expert_recommendation_exercise(data: dict = Body(...), user: dict = Depends(_resolve_current_user)):
+def replace_expert_recommendation_exercise(data: dict = Body(...), user: dict = Depends(_resolve_full_user)):
     payload = data if isinstance(data, dict) else {}
     try:
         week_index = int(payload.get("week_index"))
@@ -1889,6 +1892,19 @@ def update_ai_memory_settings(
     return {"success": True, "settings": updated}
 
 
+def _resolve_existing_ai_session_id(
+    conn, user_id: int, raw_session_id: Optional[str]
+) -> Optional[str]:
+    clean_id = str(raw_session_id or "").strip()[:120]
+    if not clean_id:
+        return None
+    row = conn.execute(
+        "SELECT id FROM ai_chat_sessions WHERE id = ? AND user_id = ?",
+        (clean_id, user_id),
+    ).fetchone()
+    return clean_id if row else None
+
+
 @router.post("/api/expert-data/ai-memory/items")
 def create_ai_memory_item(
     data: AIMemoryItemCreateRequest = Body(...),
@@ -1904,11 +1920,13 @@ def create_ai_memory_item(
     muscle_group = str(data.muscle_group or "").strip()[:80]
     effective_from = _normalize_effective_from(data.effective_from, category)
     source = "auto" if str(data.source or "").strip() == "auto" else "manual"
-    source_session_id = str(data.source_session_id).strip()[:120] if data.source_session_id else None
     now_iso = datetime.now(timezone.utc).isoformat()
 
     conn = get_db()
     try:
+        source_session_id = _resolve_existing_ai_session_id(
+            conn, user["id"], data.source_session_id
+        )
         conflict_id = _find_conflicting_memory_id(
             conn, user["id"], category, exercise_name, muscle_group, summary
         )
@@ -2117,11 +2135,11 @@ def sync_ai_memory_operations(
 ):
     """Sohbetteki gizli hx-memory çıktılarından gelen otomatik ekleme/güncelleme/arşivleme işlemlerini uygular."""
     now_iso = datetime.now(timezone.utc).isoformat()
-    session_id = str(data.session_id).strip()[:120] if data.session_id else None
     applied: list[dict] = []
 
     conn = get_db()
     try:
+        session_id = _resolve_existing_ai_session_id(conn, user["id"], data.session_id)
         settings = _load_memory_settings(conn, user["id"])
         if not settings["memory_enabled"]:
             memories = _list_active_memories(conn, user["id"], limit=60)

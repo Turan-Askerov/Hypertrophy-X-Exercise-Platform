@@ -30,7 +30,12 @@ from expert_system import (
 )
 from models.schemas import ExpertInjuryDataRequest
 from routers.exercises import _display_muscle_groups
-from services.user_service import get_user_by_id
+from services.user_service import (
+    assemble_dashboard_preferences,
+    get_user_by_id,
+    save_expert_recommendation_row,
+    update_user_preference_field,
+)
 from services.workout_service import (
     _canonical_exercise_from_entry,
     _iter_workout_exercises,
@@ -687,19 +692,20 @@ def build_expert_recommendation(user: dict, duration_weeks: int | None = None) -
 
 
 def save_expert_recommendation(user: dict, recommendation: dict) -> dict:
-    preferences = _parse_dashboard_preferences(dict(user).get("dashboard_preferences", "{}"))
-    preferences["schema_version"] = max(2, int(preferences.get("schema_version") or 1))
-    preferences["expert_recommendation"] = recommendation
-    pref_json = json.dumps(preferences, ensure_ascii=False)
     conn = get_db()
     try:
+        save_expert_recommendation_row(conn, user["id"], recommendation)
+        preferences = assemble_dashboard_preferences(conn, user["id"])
+        preferences["schema_version"] = max(2, int(preferences.get("schema_version") or 1))
         conn.execute(
-            "UPDATE users SET dashboard_preferences = ? WHERE id = ?",
-            (pref_json, user["id"]),
-        )
-        conn.execute(
-            "UPDATE athlete_profiles SET dashboard_preferences = ? WHERE user_id = ?",
-            (pref_json, user["id"]),
+            """
+            INSERT INTO user_preferences (user_id, schema_version, updated_at)
+            VALUES (?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(user_id) DO UPDATE SET
+                schema_version = excluded.schema_version,
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (user["id"], preferences["schema_version"]),
         )
         conn.commit()
     finally:

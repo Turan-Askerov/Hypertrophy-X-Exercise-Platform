@@ -77,14 +77,12 @@ def start_registration(username: str, email: str, password: str) -> Dict[str, An
     # 1. Kullanıcı adı veya e-posta zaten kullanımda mı?
     existing = conn.execute(
         """
-        SELECT u.id FROM users u
-        LEFT JOIN athlete_profiles ap ON u.id = ap.user_id
-        WHERE LOWER(u.username) = LOWER(?)
-           OR (u.email IS NOT NULL AND u.email != '' AND LOWER(u.email) = ?)
-           OR (ap.email IS NOT NULL AND ap.email != '' AND LOWER(ap.email) = ?)
+        SELECT id FROM users
+        WHERE LOWER(username) = LOWER(?)
+           OR (email != '' AND LOWER(email) = ?)
         LIMIT 1
         """,
-        (clean_user, clean_email, clean_email),
+        (clean_user, clean_email),
     ).fetchone()
 
     if existing:
@@ -218,8 +216,8 @@ def confirm_registration(token: str, code: str) -> Dict[str, Any]:
                 new_id = u_row["id"] if isinstance(u_row, dict) else u_row[0]
         if new_id:
             cur.execute(
-                "INSERT OR IGNORE INTO athlete_profiles (user_id, age, gender, height, weight, fitness_level, goal, days_per_week, session_time_mins, email) VALUES (?, 0, 'male', 170.0, 70.0, 'Beginner', 'bulk', 4, 60, ?)",
-                (new_id, email),
+                "INSERT OR IGNORE INTO athlete_profiles (user_id, age, gender, height, weight, fitness_level, goal, days_per_week, session_time_mins) VALUES (?, 0, 'male', 170.0, 70.0, 'Beginner', 'bulk', 4, 60)",
+                (new_id,),
             )
         # Kaydı kullanıldı olarak işaretle
         cur.execute("UPDATE pending_registrations SET used = 1 WHERE id = ?", (record["id"],))

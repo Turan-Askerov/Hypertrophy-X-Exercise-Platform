@@ -1,5 +1,4 @@
-"""Beslenme takibi API uç noktaları."""
-import json
+"""Beslenme takibi API uç noktaları (`nutrition_logs` tablosu)."""
 from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -11,36 +10,63 @@ from models.schemas import NutritionLogSchema, NutritionLogUpdateSchema
 router = APIRouter(prefix="/api/nutrition", tags=["nutrition"])
 
 
-def _parse_daily_nutrition(user: dict) -> dict:
-    raw_nutri = user.get("daily_nutrition", "{}")
-    try:
-        parsed = json.loads(raw_nutri) if isinstance(raw_nutri, str) else raw_nutri
-        return parsed if isinstance(parsed, dict) else {}
-    except Exception:
-        return {}
+def _row_to_entry(row) -> dict:
+    d = dict(row)
+    return {
+        "calories": d.get("calories") or 0,
+        "protein": d.get("protein") or 0,
+        "carbs": d.get("carbs") or 0,
+        "fat": d.get("fat") or 0,
+        "notes": d.get("notes") or "",
+        "updated_at": str(d.get("updated_at") or ""),
+    }
 
 
 @router.get("/today")
 def get_today_nutrition(user: dict = Depends(_resolve_current_user)):
-    history_dict = _parse_daily_nutrition(user)
     today_str = str(date.today())
-    today_log = history_dict.get(
-        today_str, {"calories": 0, "protein": 0, "carbs": 0, "fat": 0}
+    conn = get_db()
+    try:
+        row = conn.execute(
+            """
+            SELECT calories, protein, carbs, fat, notes, updated_at
+            FROM nutrition_logs
+            WHERE user_id = ? AND log_date = ?
+            """,
+            (user["id"], today_str),
+        ).fetchone()
+    finally:
+        conn.close()
+    today_log = (
+        _row_to_entry(row)
+        if row
+        else {"calories": 0, "protein": 0, "carbs": 0, "fat": 0}
     )
     return {"success": True, "log": today_log}
 
 
 @router.get("/history")
 def get_nutrition_history(user: dict = Depends(_resolve_current_user)):
-    history_dict = _parse_daily_nutrition(user)
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            """
+            SELECT log_date, calories, protein, carbs, fat, notes, updated_at
+            FROM nutrition_logs
+            WHERE user_id = ?
+            ORDER BY log_date DESC
+            """,
+            (user["id"],),
+        ).fetchall()
+    finally:
+        conn.close()
 
     history_list = []
-    for date_str, data in history_dict.items():
-        item = {"date": date_str}
-        item.update(data)
+    for row in rows:
+        d = dict(row)
+        item = {"date": str(d["log_date"])}
+        item.update(_row_to_entry(d))
         history_list.append(item)
-
-    history_list.sort(key=lambda x: x["date"], reverse=True)
     return {"success": True, "history": history_list}
 
 
@@ -52,8 +78,6 @@ def save_nutrition_log(
     if data.username is not None and data.username != current_user["username"]:
         raise HTTPException(status_code=403, detail="Başkası için kayıt yapılamaz")
 
-    history_dict = _parse_daily_nutrition(current_user)
-
     target_date = data.log_date or str(date.today())
     if target_date > str(date.today()):
         raise HTTPException(status_code=400, detail="Gelecek gün için kayıt yapılamaz")
@@ -62,21 +86,43 @@ def save_nutrition_log(
     if calories <= 0:
         calories = (data.protein * 4) + (data.carbs * 4) + (data.fat * 9)
 
+    now_str = str(datetime.now())
+    notes = data.notes or ""
     saved_entry = {
         "calories": calories,
         "protein": data.protein,
         "carbs": data.carbs,
         "fat": data.fat,
-        "notes": data.notes or "",
-        "updated_at": str(datetime.now()),
+        "notes": notes,
+        "updated_at": now_str,
     }
-    history_dict[target_date] = saved_entry
 
     conn = get_db()
     try:
         conn.execute(
-            "UPDATE users SET daily_nutrition = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-            (json.dumps(history_dict, ensure_ascii=False), current_user["id"]),
+            """
+            INSERT INTO nutrition_logs (
+                user_id, log_date, calories, protein, carbs, fat, notes, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id, log_date) DO UPDATE SET
+                calories = excluded.calories,
+                protein = excluded.protein,
+                carbs = excluded.carbs,
+                fat = excluded.fat,
+                notes = excluded.notes,
+                updated_at = excluded.updated_at
+            """,
+            (
+                current_user["id"],
+                target_date,
+                calories,
+                data.protein,
+                data.carbs,
+                data.fat,
+                notes,
+                now_str,
+                now_str,
+            ),
         )
         conn.commit()
     finally:
@@ -107,32 +153,50 @@ def update_nutrition_log(
     if target_day > date.today():
         raise HTTPException(status_code=400, detail="Gelecek gün için kayıt güncellenemez")
 
-    history_dict = _parse_daily_nutrition(current_user)
-
-    if original_day.isoformat() not in history_dict:
-        raise HTTPException(status_code=404, detail="Düzenlenecek beslenme kaydı bulunamadı")
-    if target_day.isoformat() != original_day.isoformat() and target_day.isoformat() in history_dict:
-        raise HTTPException(status_code=409, detail="Seçilen tarihte zaten bir beslenme kaydı bulunuyor")
-
     calories = data.calories
     if calories <= 0:
         calories = (data.protein * 4) + (data.carbs * 4) + (data.fat * 9)
 
-    del history_dict[original_day.isoformat()]
-    history_dict[target_day.isoformat()] = {
-        "calories": calories,
-        "protein": data.protein,
-        "carbs": data.carbs,
-        "fat": data.fat,
-        "notes": data.notes or "",
-        "updated_at": str(datetime.now()),
-    }
-
+    now_str = str(datetime.now())
+    notes = data.notes or ""
     conn = get_db()
     try:
+        existing = conn.execute(
+            "SELECT id FROM nutrition_logs WHERE user_id = ? AND log_date = ?",
+            (current_user["id"], original_day.isoformat()),
+        ).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Düzenlenecek beslenme kaydı bulunamadı")
+
+        if target_day.isoformat() != original_day.isoformat():
+            conflict = conn.execute(
+                "SELECT id FROM nutrition_logs WHERE user_id = ? AND log_date = ?",
+                (current_user["id"], target_day.isoformat()),
+            ).fetchone()
+            if conflict:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Seçilen tarihte zaten bir beslenme kaydı bulunuyor",
+                )
+
         conn.execute(
-            "UPDATE users SET daily_nutrition = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-            (json.dumps(history_dict, ensure_ascii=False), current_user["id"]),
+            """
+            UPDATE nutrition_logs
+            SET log_date = ?, calories = ?, protein = ?, carbs = ?, fat = ?,
+                notes = ?, updated_at = ?
+            WHERE id = ? AND user_id = ?
+            """,
+            (
+                target_day.isoformat(),
+                calories,
+                data.protein,
+                data.carbs,
+                data.fat,
+                notes,
+                now_str,
+                dict(existing)["id"],
+                current_user["id"],
+            ),
         )
         conn.commit()
     finally:
@@ -145,18 +209,16 @@ def delete_nutrition_log(
     log_date: str = Query(...),
     user: dict = Depends(_resolve_current_user),
 ):
-    history_dict = _parse_daily_nutrition(user)
-
-    if log_date in history_dict:
-        del history_dict[log_date]
-        conn = get_db()
-        try:
-            conn.execute(
-                "UPDATE users SET daily_nutrition = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                (json.dumps(history_dict, ensure_ascii=False), user["id"]),
-            )
-            conn.commit()
-        finally:
-            conn.close()
+    conn = get_db()
+    try:
+        cur = conn.execute(
+            "DELETE FROM nutrition_logs WHERE user_id = ? AND log_date = ?",
+            (user["id"], log_date),
+        )
+        deleted = cur.rowcount or 0
+        conn.commit()
+    finally:
+        conn.close()
+    if deleted > 0:
         return {"success": True, "message": "Beslenme kaydı silindi"}
     return {"success": False, "message": "Kayıt bulunamadı"}

@@ -16,7 +16,13 @@ from program_schedule_sync import (
     is_rest_day,
     reconcile_week,
 )
-from services.user_service import get_user_by_id, parse_dashboard_preferences
+from services.user_service import (
+    assemble_dashboard_preferences,
+    get_user_by_id,
+    load_custom_split_json,
+    parse_dashboard_preferences,
+    save_custom_split,
+)
 
 
 def _normalize_exercise_text(value: object) -> str:
@@ -207,13 +213,13 @@ def _sync_programs_with_real_workouts(user_id: int, conn=None) -> dict:
     db = get_db() if own_conn else conn
     try:
         user_row = db.execute(
-            "SELECT id, custom_split, dashboard_preferences, updated_at, created_at FROM users WHERE id = ?",
+            "SELECT id, updated_at, created_at FROM users WHERE id = ?",
             (user_id,),
         ).fetchone()
         if not user_row:
             return {"changed": False}
         user = dict(user_row)
-        custom_program = _read_custom_program(user.get("custom_split", "[]"))
+        custom_program = _read_custom_program(load_custom_split_json(db, user_id))
         if not custom_program:
             return {"changed": False}
 
@@ -233,7 +239,7 @@ def _sync_programs_with_real_workouts(user_id: int, conn=None) -> dict:
             user_workouts.append(workout)
 
         custom_changed = False
-        preferences = _parse_dashboard_preferences(user.get("dashboard_preferences", "{}"))
+        preferences = assemble_dashboard_preferences(db, user_id)
         custom_date_raw = (
             preferences.get("custom_program_updated_at")
             or user.get("updated_at")
@@ -272,12 +278,7 @@ def _sync_programs_with_real_workouts(user_id: int, conn=None) -> dict:
         if not custom_changed:
             return {"changed": False}
 
-        c_json = json.dumps(custom_program, ensure_ascii=False)
-        db.execute("UPDATE users SET custom_split = ? WHERE id = ?", (c_json, user_id))
-        db.execute(
-            "UPDATE athlete_profiles SET custom_split = ? WHERE user_id = ?",
-            (c_json, user_id),
-        )
+        c_json = save_custom_split(db, user_id, custom_program)
         db.commit()
     except Exception:
         if db is not None:

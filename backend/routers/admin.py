@@ -62,7 +62,7 @@ def admin_list_users(admin_user: dict = Depends(_resolve_current_user)):
     try:
         rows = conn.execute("""
             SELECT u.id, u.username,
-                   COALESCE(NULLIF(u.nickname, ''), NULLIF(ap.nickname, ''), '') as nickname,
+                   COALESCE(ap.nickname, '') as nickname,
                    u.role, u.is_active, u.created_at,
                    ap.age, ap.gender, ap.height, ap.weight, ap.target_weight,
                    ap.fitness_level, ap.goal, ap.days_per_week, ap.session_time_mins,
@@ -72,7 +72,7 @@ def admin_list_users(admin_user: dict = Depends(_resolve_current_user)):
             LEFT JOIN athlete_profiles ap ON u.id = ap.user_id
             LEFT JOIN workouts w ON u.id = w.user_id
             WHERE u.role = 'athlete' AND u.is_admin = 0 AND u.username != ?
-            GROUP BY u.id, u.username, u.nickname, u.role, u.is_active, u.created_at,
+            GROUP BY u.id, u.username, u.role, u.is_active, u.created_at,
                      ap.user_id, ap.nickname, ap.age, ap.gender, ap.height, ap.weight,
                      ap.target_weight, ap.fitness_level, ap.goal, ap.days_per_week, ap.session_time_mins
             ORDER BY u.id ASC
@@ -478,9 +478,10 @@ def admin_get_all_workouts(limit: int = 300,
     conn = get_db()
     try:
         rows = conn.execute("""
-            SELECT w.*, u.username, u.goal as target
+            SELECT w.*, u.username, COALESCE(ap.goal, 'bulk') as target
             FROM workouts w
             LEFT JOIN users u ON w.user_id = u.id
+            LEFT JOIN athlete_profiles ap ON w.user_id = ap.user_id
             ORDER BY w.date DESC, w.id DESC
             LIMIT ?
         """, (limit,)).fetchall()
@@ -502,9 +503,10 @@ def admin_get_single_workout(workout_id: int,
     conn = get_db()
     try:
         row = conn.execute("""
-            SELECT w.*, u.username, u.goal as target
+            SELECT w.*, u.username, COALESCE(ap.goal, 'bulk') as target
             FROM workouts w
             LEFT JOIN users u ON w.user_id = u.id
+            LEFT JOIN athlete_profiles ap ON w.user_id = ap.user_id
             WHERE w.id = ?
         """, (workout_id,)).fetchone()
         if not row:
@@ -587,9 +589,9 @@ def admin_create_user(data: dict = Body(...),
     try:
         cur = conn.cursor()
         cur.execute(
-            """INSERT INTO users (username, nickname, password_hash, password_salt, role, is_active, is_admin, age, height, weight, target_weight, fitness_level, goal, days_per_week, session_time_mins)
-               VALUES (?, ?, ?, '', 'athlete', 1, 0, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (username, nickname, _hash_password(password), age, height, weight, target_weight, fitness_level, goal, days_per_week, session_time_mins)
+            """INSERT INTO users (username, password_hash, password_salt, role, is_active, is_admin)
+               VALUES (?, ?, '', 'athlete', 1, 0)""",
+            (username, _hash_password(password)),
         )
         new_id = getattr(cur, "lastrowid", None)
         if not new_id:
@@ -650,10 +652,6 @@ def admin_edit_user(data: AdminEditUser = Body(...),
                         "UPDATE users SET email = ?, email_changed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                         (clean_email, data.user_id),
                     )
-                    conn.execute(
-                        "UPDATE athlete_profiles SET email = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?",
-                        (clean_email, data.user_id),
-                    )
 
         is_admin_target = (user.get("role") == "admin" or user.get("is_admin") or user.get("username") == ADMIN_USERNAME)
         if not is_admin_target:
@@ -679,7 +677,6 @@ def admin_edit_user(data: AdminEditUser = Body(...),
                     cur.execute(f"UPDATE athlete_profiles SET {', '.join(profile_fields)}, updated_at=CURRENT_TIMESTAMP WHERE user_id=?", profile_vals + [data.user_id])
                 else:
                     cur.execute(f"INSERT INTO athlete_profiles (user_id, {', '.join([f.split('=')[0] for f in profile_fields])}) VALUES (?, {', '.join(['?'] * len(profile_vals))})", [data.user_id] + profile_vals)
-                cur.execute(f"UPDATE users SET {', '.join(profile_fields)}, updated_at=CURRENT_TIMESTAMP WHERE id=?", profile_vals + [data.user_id])
         conn.commit()
     finally:
         conn.close()

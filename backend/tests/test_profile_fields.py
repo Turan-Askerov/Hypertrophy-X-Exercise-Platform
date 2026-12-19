@@ -34,34 +34,28 @@ def _create_logged_in_athlete(client, username: str, email: str, password: str =
 
 
 def test_profile_schema_columns_present_on_both_tables_and_pg_order(client):
-    """Hem SQLite hem POSTGRES_SCHEMA_STATEMENTS yeni profil sütunlarını içerir."""
+    """Normalize edilmiş şemada nickname/target_weight athlete_profiles'ta, avatar user_avatars'ta tutulur."""
     conn = get_db()
-    for table in ("users", "athlete_profiles"):
-        cols = {
-            r["name"] if isinstance(r, sqlite3.Row) or hasattr(r, "keys") else r[1]
-            for r in conn.execute(f"PRAGMA table_info({table})").fetchall()
-        }
-        assert {"nickname", "avatar_url", "target_weight"}.issubset(cols), (
-            f"{table} eksik sütunlar: {cols}"
-        )
+    u_cols = {
+        r["name"] if isinstance(r, sqlite3.Row) or hasattr(r, "keys") else r[1]
+        for r in conn.execute("PRAGMA table_info(users)").fetchall()
+    }
+    ap_cols = {
+        r["name"] if isinstance(r, sqlite3.Row) or hasattr(r, "keys") else r[1]
+        for r in conn.execute("PRAGMA table_info(athlete_profiles)").fetchall()
+    }
+    av_cols = {
+        r["name"] if isinstance(r, sqlite3.Row) or hasattr(r, "keys") else r[1]
+        for r in conn.execute("PRAGMA table_info(user_avatars)").fetchall()
+    }
     conn.close()
-
-    create_ap_idx = next(
-        i
-        for i, s in enumerate(POSTGRES_SCHEMA_STATEMENTS)
-        if "CREATE TABLE IF NOT EXISTS athlete_profiles" in s
-    )
-    alter_ap_indices = [
-        i
-        for i, s in enumerate(POSTGRES_SCHEMA_STATEMENTS)
-        if "ALTER TABLE athlete_profiles" in s
-    ]
-    assert alter_ap_indices and all(i > create_ap_idx for i in alter_ap_indices)
+    assert {"nickname", "target_weight"}.issubset(ap_cols), f"athlete_profiles eksik: {ap_cols}"
+    assert "avatar_data" in av_cols, f"user_avatars eksik: {av_cols}"
+    assert not ({"nickname", "avatar_url", "target_weight"} & u_cols), f"users tekrar sütun içeriyor: {u_cols}"
 
     pg_joined = "\n".join(POSTGRES_SCHEMA_STATEMENTS)
-    for col in ("nickname", "avatar_url", "target_weight"):
-        assert f"users ADD COLUMN IF NOT EXISTS {col}" in pg_joined
-        assert f"athlete_profiles ADD COLUMN IF NOT EXISTS {col}" in pg_joined
+    for tbl in ("user_avatars", "training_programs", "user_preferences", "nutrition_logs"):
+        assert f"CREATE TABLE IF NOT EXISTS {tbl}" in pg_joined
 
 
 def test_target_weight_save_preserve_clear_and_validation(client):

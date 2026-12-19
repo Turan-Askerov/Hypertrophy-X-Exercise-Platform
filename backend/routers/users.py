@@ -171,10 +171,6 @@ def confirm_email_update(
         (new_email, changed_at, current_user["id"]),
     )
     conn.execute(
-        "UPDATE athlete_profiles SET email = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?",
-        (new_email, current_user["id"]),
-    )
-    conn.execute(
         "UPDATE security_verifications SET used = 1 WHERE id = ?", (record["id"],)
     )
     conn.commit()
@@ -229,13 +225,6 @@ def request_delete_account(
             )
 
         email = user_row["email"]
-        if not email:
-            prof_row = conn.execute(
-                "SELECT email FROM athlete_profiles WHERE user_id = ?", (user_id,)
-            ).fetchone()
-            if prof_row and prof_row["email"]:
-                email = prof_row["email"]
-
         if not email:
             raise HTTPException(
                 status_code=400,
@@ -355,6 +344,14 @@ def delete_my_account(
             "security_verifications",
             "support_tickets",
             "body_measurement_logs",
+            "nutrition_logs",
+            "training_programs",
+            "user_preferences",
+            "user_avatars",
+            "ai_coach_memories",
+            "ai_coach_memory_settings",
+            "ai_coach_daily_usage",
+            "ai_chat_sessions",
             "athlete_profiles",
             "expert_profiles",
             "workouts",

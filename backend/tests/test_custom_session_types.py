@@ -81,17 +81,15 @@ def test_custom_session_types_persist_preserve_preferences_and_delete(client):
     assert res_empty.status_code == 200, res_empty.text
     assert json.loads(res_empty.json()["dashboard_preferences"])["custom_session_types"] == []
 
-    # Veritabanında her iki tablo da eşleşmeli
+    # Veritabanında tek doğruluk kaynağı: user_preferences.custom_session_types_json
     conn = get_db()
-    u_row = conn.execute(
-        "SELECT dashboard_preferences FROM users WHERE id = ?", (athlete["id"],)
-    ).fetchone()
-    ap_row = conn.execute(
-        "SELECT dashboard_preferences FROM athlete_profiles WHERE user_id = ?", (athlete["id"],)
+    pref_row = conn.execute(
+        "SELECT custom_session_types_json FROM user_preferences WHERE user_id = ?",
+        (athlete["id"],),
     ).fetchone()
     conn.close()
-    assert json.loads(u_row["dashboard_preferences"])["custom_session_types"] == []
-    assert json.loads(ap_row["dashboard_preferences"])["custom_session_types"] == []
+    assert pref_row is not None
+    assert json.loads(pref_row["custom_session_types_json"]) == []
 
 
 def test_custom_session_types_validation(client):
