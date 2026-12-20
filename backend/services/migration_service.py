@@ -192,7 +192,7 @@ def run_sqlite_to_postgres_migration(data: AdminMigrateRequest) -> Dict[str, Any
                 "detail": detail,
             })
         logs.append(
-            f"[INFO] Dry-run tamamlandı ({len(ALL_SYNC_TABLES)}/16 tablo denetlendi). "
+            f"[INFO] Oku modu tamamlandı ({len(ALL_SYNC_TABLES)}/16 tablo denetlendi). "
             "PostgreSQL'e hiçbir kayıt yazılmadı."
         )
         return {

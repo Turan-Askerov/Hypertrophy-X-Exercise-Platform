@@ -10767,12 +10767,34 @@ input[type="number"].edit-input {
 .db-dryrun-select {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   font-size: 12px;
   color: #cbd5e1;
   margin-bottom: 12px;
   cursor: pointer;
   user-select: none;
+}
+.db-mode-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #64748b;
+  transition: color 0.2s, text-shadow 0.2s;
+}
+.db-mode-label.active-read {
+  color: #34d399;
+  font-weight: 750;
+  text-shadow: 0 0 8px rgba(52, 211, 153, 0.35);
+}
+.db-mode-label.active-merge {
+  color: #c084fc;
+  font-weight: 750;
+  text-shadow: 0 0 8px rgba(192, 132, 252, 0.35);
+}
+.db-mode-hint {
+  font-size: 11.5px;
+  color: #94a3b8;
+  margin-left: 2px;
 }
 .db-switch-toggle {
   position: relative;
@@ -11002,6 +11024,24 @@ input[type="number"].edit-input {
 .admin-terminal-tag.warn { color: #fbbf24; text-shadow: 0 0 8px rgba(251, 191, 36, 0.4); }
 .admin-terminal-tag.error { color: #f87171; text-shadow: 0 0 8px rgba(248, 113, 113, 0.4); }
 .admin-terminal-tag.system { color: #c084fc; text-shadow: 0 0 8px rgba(192, 132, 252, 0.4); }
+.admin-terminal-tag.table { color: #a78bfa; text-shadow: 0 0 8px rgba(167, 139, 250, 0.4); }
+.admin-terminal-tag.sync { color: #2dd4bf; text-shadow: 0 0 8px rgba(45, 212, 191, 0.4); }
+#dbMigrationTerminalLog {
+  min-height: 380px;
+  max-height: 620px;
+  font-size: 13px;
+  line-height: 1.65;
+  padding: 16px 18px;
+  resize: vertical;
+}
+#dbMigrationTerminalLog .admin-terminal-line {
+  margin-bottom: 6px;
+  gap: 10px;
+}
+#dbMigrationTerminalLog .admin-terminal-time,
+#dbMigrationTerminalLog .admin-terminal-tag {
+  font-size: 12.5px;
+}
 
 .admin-terminal-text {
   color: #e2e8f0;
@@ -22841,9 +22881,10 @@ input[type="number"].edit-input {
     font-size: 11.5px !important;
   }
   #page-db-management #dbMigrationTerminalLog {
-    max-height: 180px !important;
-    font-size: 10px !important;
-    padding: 8px 9px !important;
+    min-height: 240px !important;
+    max-height: 380px !important;
+    font-size: 11.5px !important;
+    padding: 10px 12px !important;
     text-align: left !important;
   }
   #page-db-management #dbMigrationTerminalLog .admin-terminal-line {
@@ -29366,6 +29407,12 @@ input[type="number"].edit-input {
                 <span style="font-size:12px; font-weight:700; color:#94a3b8;">Hızlı Şablonlar:</span>
                 <button class="db-query-preset" onclick="dbSetPreset('SELECT * FROM users LIMIT 10;')">👤 Kullanıcılar (10)</button>
                 <button class="db-query-preset" onclick="dbSetPreset('SELECT * FROM workouts ORDER BY id DESC LIMIT 10;')">🏋️‍♂️ Son Antrenmanlar (10)</button>
+                <button class="db-query-preset" onclick="dbSetPreset('SELECT * FROM nutrition_logs ORDER BY log_date DESC LIMIT 10;')">🥗 Beslenme (10)</button>
+                <button class="db-query-preset" onclick="dbSetPreset('SELECT user_id, source, is_active, is_disabled, updated_at FROM training_programs LIMIT 10;')">📋 Programlar</button>
+                <button class="db-query-preset" onclick="dbSetPreset('SELECT user_id, active_program_source, schema_version, updated_at FROM user_preferences LIMIT 10;')">⚙️ Tercihler</button>
+                <button class="db-query-preset" onclick="dbSetPreset('SELECT id, user_id, title, is_pinned, updated_at FROM ai_chat_sessions ORDER BY updated_at DESC LIMIT 10;')">🤖 AI Sohbetler</button>
+                <button class="db-query-preset" onclick="dbSetPreset('SELECT * FROM body_measurement_logs ORDER BY recorded_date DESC LIMIT 10;')">📏 Vücut Ölçümleri</button>
+                <button class="db-query-preset" onclick="dbSetPreset('SELECT id, user_id, category, status, created_at FROM support_tickets ORDER BY id DESC LIMIT 10;')">🎫 Destek Talepleri</button>
                 <button class="db-query-preset" onclick="dbSetPreset('SELECT session_type, COUNT(*) as adet, ROUND(SUM(total_volume)) as toplam_kg FROM workouts GROUP BY session_type;')">📊 Seans Türü Hacimleri</button>
                 <button class="db-query-preset" onclick="dbSetPreset('SELECT * FROM expert_profiles LIMIT 10;')">🧠 Uzman Profilleri</button>
                 <button class="db-query-preset" onclick="dbSetPreset((_dbInfoCache && _dbInfoCache.backend === 'postgresql') ? 'SELECT table_name FROM information_schema.tables WHERE table_schema = \'public\';' : 'SELECT name, type FROM sqlite_master WHERE type=\'table\';')">🗂️ Tüm Tablolar</button>
@@ -29382,7 +29429,7 @@ input[type="number"].edit-input {
                   <span style="color:#38bdf8; font-weight:750;">SQL QUERY</span>
                   <span style="color:#64748b; font-size:11.5px;">Çalıştırmak için: <kbd style="background:rgba(255,255,255,0.1); padding:2px 6px; border-radius:4px;">Ctrl + Enter</kbd></span>
                 </div>
-                <textarea id="dbSqlInput" class="db-sql-textarea" rows="4" placeholder="SELECT * FROM users WHERE fitness_level = 'Advanced';"></textarea>
+                <textarea id="dbSqlInput" class="db-sql-textarea" rows="4" placeholder="SELECT id, username, email, role FROM users LIMIT 10;"></textarea>
                 <div class="db-sql-editor-footer">
                   <div style="display:flex; align-items:center; gap:10px;">
                     <button class="btn btn-primary" onclick="dbExecuteQuery()" style="display:inline-flex; align-items:center; gap:8px; box-shadow:0 0 16px rgba(108, 99, 255, 0.4);">
@@ -29467,7 +29514,7 @@ input[type="number"].edit-input {
                 <span id="dbEnvDetectedBadge" style="font-size:11px; color:#34d399; display:inline-block;">● .env Otomatik Bağlantısı Hazır (Tek Tıkla Aktarım)</span>
               </label>
               <div class="auth-input-wrap">
-                <input type="text" id="dbPostgresUrlInput" class="auth-input" value="postgresql://neondb_owner:******************@ep-gentle-flower-b2untzrv-pooler.c-6.eu-central-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require" placeholder=".env dosyasındaki bağlantı otomatik kullanılacaktır (İsteğe bağlı farklı URL yazabilirsiniz)" style="font-family:'JetBrains Mono', monospace; font-size:12.5px;" />
+                <input type="text" id="dbPostgresUrlInput" class="auth-input" value="" placeholder=".env dosyasındaki bağlantı otomatik kullanılacaktır (İsteğe bağlı farklı URL yazabilirsiniz)" style="font-family:'JetBrains Mono', monospace; font-size:12.5px;" />
                 <button type="button" class="auth-password-toggle-btn" onclick="togglePasswordVisibility('dbPostgresUrlInput', this)" title="URL'yi Göster / Gizle">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path>
@@ -29499,7 +29546,7 @@ input[type="number"].edit-input {
                       <span class="db-migration-card-badge purple">Yerel ➔ Bulut</span>
                     </div>
                     <div class="db-migration-desc">
-                      Yerel SQLite verilerini PostgreSQL'e birleştirir. Mevcut bulut kayıtlarını silmez, yalnızca yeni ve güncel olanları aktarır.
+                      Yerel SQLite'taki <strong>tüm 16 normalize edilmiş tabloyu</strong> PostgreSQL'e birleştirir. Mevcut bulut kayıtlarını silmez, yalnızca yeni ve güncel olanları aktarır.
                     </div>
                     <div class="db-migration-features">
                       <div class="db-migration-feature">
@@ -29508,20 +29555,22 @@ input[type="number"].edit-input {
                       </div>
                       <div class="db-migration-feature">
                         <span class="db-migration-feature-dot" style="background:#a855f7;"></span>
-                        <span>Kullanıcı, seans, egzersiz ve ayar tablolarını eşitler</span>
+                        <span><code>users</code>, <code>athlete_profiles</code>, <code>user_avatars</code>, <code>admin_roles</code>, <code>training_programs</code>, <code>user_preferences</code>, <code>expert_profiles</code>, <code>workouts</code>, <code>nutrition_logs</code>, <code>body_measurement_logs</code>, <code>ai_chat_sessions</code>, <code>ai_chat_messages</code>, <code>ai_coach_memory_settings</code>, <code>ai_coach_memories</code>, <code>ai_coach_daily_usage</code>, <code>support_tickets</code></span>
                       </div>
                     </div>
                   </div>
                   <div style="margin-top:14px;">
-                    <label class="db-dryrun-select">
+                    <label class="db-dryrun-select" for="dbDryRunCheck">
+                      <span id="dbModeLabelMerge" class="db-mode-label">Birleştir</span>
                       <span class="db-switch-toggle">
-                        <input type="checkbox" id="dbDryRunCheck" />
+                        <input type="checkbox" id="dbDryRunCheck" checked onchange="dbUpdateMigrationModeUI()" />
                         <span class="db-switch-track"></span>
                       </span>
-                      <span>Dry-Run (Yalnızca denetle, buluta yazma)</span>
+                      <span id="dbModeLabelRead" class="db-mode-label active-read">Oku</span>
+                      <span id="dbModeHint" class="db-mode-hint">(Yalnızca denetle, buluta yazma)</span>
                     </label>
-                    <button class="db-migration-btn-green" onclick="dbMigrateSqliteToPostgres()">
-                      <span>SQLite ➔ PostgreSQL'e Aktar</span>
+                    <button class="db-migration-btn-green" id="dbSqliteToPgBtn" onclick="dbMigrateSqliteToPostgres()">
+                      <span id="dbSqliteToPgBtnText">SQLite ➔ PostgreSQL Oku (Denetle)</span>
                     </button>
                   </div>
                 </div>
@@ -29536,16 +29585,16 @@ input[type="number"].edit-input {
                       <span class="db-migration-card-badge cyan">Bulut ➔ Yerel</span>
                     </div>
                     <div class="db-migration-desc">
-                      Bulut PostgreSQL'deki kullanıcıları, antrenmanları ve uzman profillerini yerel <strong>hypertrophy.db</strong> dosyasına çeker ve eşitler.
+                      Bulut PostgreSQL'deki <strong>tüm 16 normalize edilmiş tabloyu</strong> yerel <strong>hypertrophy.db</strong> dosyasına çeker ve eşitler.
                     </div>
                     <div class="db-migration-features">
                       <div class="db-migration-feature">
                         <span class="db-migration-feature-dot" style="background:#38bdf8;"></span>
-                        <span>Buluttan yerel SQLite'a kayıpsız veri çekme</span>
+                        <span>Buluttan yerel SQLite'a kayıpsız veri çekme (16 tablo)</span>
                       </div>
                       <div class="db-migration-feature">
                         <span class="db-migration-feature-dot" style="background:#38bdf8;"></span>
-                        <span>Çevrimdışı (offline) kullanım için yerel kopya oluşturur</span>
+                        <span>AI sohbet, hafıza, beslenme, ölçüm ve destek kayıtlarını da eşitler</span>
                       </div>
                     </div>
                   </div>
@@ -29576,7 +29625,7 @@ input[type="number"].edit-input {
                 </div>
                 <button class="btn btn-sm btn-secondary" onclick="dbClearMigrationLog()">Temizle</button>
               </div>
-              <div class="admin-terminal-log" id="dbMigrationTerminalLog" style="max-height:220px;">
+              <div class="admin-terminal-log" id="dbMigrationTerminalLog">
                 <div class="admin-terminal-line">
                   <span class="admin-terminal-time">[READY]</span>
                   <span class="admin-terminal-tag info">[MIGRATION]</span>
@@ -41654,16 +41703,28 @@ function dbAddMigrationLog(type, message) {
   if (!container) return;
   const now = new Date();
   const timeStr = `[${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}]`;
+
+  let resolvedType = String(type || 'INFO').toUpperCase();
+  let cleanMessage = String(message ?? '');
+  const prefixMatch = cleanMessage.match(/^\[(INFO|TABLE|SYNC|SUCCESS|WARN|ERROR|SYSTEM)\]\s*(.*)$/);
+  if (prefixMatch) {
+    resolvedType = prefixMatch[1];
+    cleanMessage = prefixMatch[2];
+  }
+
+  let tagClass = 'info';
+  let tagText = `[${resolvedType}]`;
+  if (resolvedType === 'SUCCESS') { tagClass = 'success'; }
+  else if (resolvedType === 'WARN') { tagClass = 'warn'; }
+  else if (resolvedType === 'ERROR') { tagClass = 'error'; }
+  else if (resolvedType === 'TABLE') { tagClass = 'table'; }
+  else if (resolvedType === 'SYNC') { tagClass = 'sync'; }
+  else if (resolvedType === 'SYSTEM') { tagClass = 'system'; }
+  else { tagClass = 'info'; tagText = '[INFO]'; }
+
   const line = document.createElement('div');
   line.className = 'admin-terminal-line';
-  
-  let tagClass = 'info';
-  let tagText = '[INFO]';
-  if (type === 'SUCCESS') { tagClass = 'success'; tagText = '[SUCCESS]'; }
-  else if (type === 'WARN') { tagClass = 'warn'; tagText = '[WARN]'; }
-  else if (type === 'ERROR') { tagClass = 'error'; tagText = '[ERROR]'; }
-
-  line.innerHTML = `<span class="admin-terminal-time">${timeStr}</span><span class="admin-terminal-tag ${tagClass}">${tagText}</span><span>${escapeHtml(message)}</span>`;
+  line.innerHTML = `<span class="admin-terminal-time">${timeStr}</span><span class="admin-terminal-tag ${tagClass}">${tagText}</span><span class="admin-terminal-text">${escapeHtml(cleanMessage)}</span>`;
   container.appendChild(line);
   container.scrollTop = container.scrollHeight;
 }
@@ -41675,15 +41736,37 @@ function dbClearMigrationLog() {
   }
 }
 
+function dbUpdateMigrationModeUI() {
+  const isReadMode = document.getElementById('dbDryRunCheck')?.checked ?? true;
+  const mergeLabel = document.getElementById('dbModeLabelMerge');
+  const readLabel = document.getElementById('dbModeLabelRead');
+  const hint = document.getElementById('dbModeHint');
+  const btnText = document.getElementById('dbSqliteToPgBtnText');
+
+  if (mergeLabel) mergeLabel.classList.toggle('active-merge', !isReadMode);
+  if (readLabel) readLabel.classList.toggle('active-read', isReadMode);
+  if (hint) {
+    hint.textContent = isReadMode
+      ? '(Yalnızca denetle, buluta yazma)'
+      : '(Değişiklikleri buluta aktar ve eşitle)';
+  }
+  if (btnText) {
+    btnText.textContent = isReadMode
+      ? 'SQLite ➔ PostgreSQL Oku (Denetle)'
+      : 'SQLite ➔ PostgreSQL Birleştir';
+  }
+}
+
 async function dbMigrateSqliteToPostgres() {
   let pgUrl = (document.getElementById('dbPostgresUrlInput')?.value || '').trim();
   // Eğer kullanıcı maskelenmiş ('***') veya varsayılan yer tutucu bırakmışsa backend'in .env'den okuması için gönderme
   if (pgUrl.includes('***') || pgUrl.includes('ep-xyz.neon.tech') || pgUrl.includes('user:password@')) {
     pgUrl = '';
   }
-  const dryRun = document.getElementById('dbDryRunCheck')?.checked || false;
+  const dryRun = document.getElementById('dbDryRunCheck')?.checked ?? true;
+  const modeLabel = dryRun ? 'Oku' : 'Birleştir';
 
-  dbAddMigrationLog('INFO', `SQLite ➔ PostgreSQL güvenli aktarım başlatılıyor (Kaynak: hypertrophy.db, Dry-run: ${dryRun})...`);
+  dbAddMigrationLog('INFO', `SQLite ➔ PostgreSQL işlemi başlatılıyor (Kaynak: hypertrophy.db, Mod: ${modeLabel})...`);
   dbAddMigrationLog('INFO', pgUrl ? 'Özel girilen PostgreSQL bağlantısı kullanılıyor...' : '.env dosyasındaki Neon PostgreSQL bağlantısı otomatik kullanılıyor...');
 
   try {
@@ -41693,13 +41776,13 @@ async function dbMigrateSqliteToPostgres() {
     });
 
     if (res.logs && Array.isArray(res.logs)) {
-      res.logs.forEach(l => dbAddMigrationLog(l.includes('Hata') ? 'ERROR' : 'SUCCESS', l));
+      res.logs.forEach(l => dbAddMigrationLog(l.includes('Hata') ? 'ERROR' : 'INFO', l));
     }
 
     if (res.dry_run) {
-      toast('Dry-run tamamlandı: PostgreSQL\'e hiçbir kayıt yazılmadı.', 'info');
+      toast('Oku modu tamamlandı: 16 tablo denetlendi, PostgreSQL\'e hiçbir kayıt yazılmadı.', 'info');
     } else {
-      toast('SQLite ➔ PostgreSQL aktarımı ve birleştirmesi başarıyla tamamlandı!', 'success');
+      toast('Birleştirme tamamlandı: SQLite ➔ PostgreSQL verileri başarıyla eşitlendi!', 'success');
       loadDbManagementPage();
     }
   } catch(e) {
@@ -41733,7 +41816,7 @@ async function dbMigratePostgresToSqlite() {
       </div>
       <h3 class="db-sync-modal-title">Bulut Verilerini SQLite'a Aktar</h3>
       <p class="db-sync-modal-desc">
-        Bulut <strong>PostgreSQL</strong> sunucusundaki kullanıcı hesapları, antrenman kayıtları ve uzman profilleri yerel <strong>hypertrophy.db</strong> dosyasına çekilecek ve eşitlenecektir.
+        Bulut <strong>PostgreSQL</strong> sunucusundaki <strong>16 normalize edilmiş tablonun tamamı</strong> (<code>users</code>, <code>athlete_profiles</code>, <code>user_avatars</code>, <code>training_programs</code>, <code>user_preferences</code>, <code>workouts</code>, <code>nutrition_logs</code>, <code>body_measurement_logs</code>, <code>expert_profiles</code>, <code>ai_chat_sessions</code>, <code>ai_chat_messages</code>, <code>ai_coach_memory_settings</code>, <code>ai_coach_memories</code>, <code>ai_coach_daily_usage</code>, <code>admin_roles</code>, <code>support_tickets</code>) yerel <strong>hypertrophy.db</strong> dosyasına çekilecek ve eşitlenecektir.
       </p>
       
       <div class="db-sync-modal-info-box">
@@ -41790,7 +41873,8 @@ async function dbMigratePostgresToSqlite() {
         res.logs.forEach(l => dbAddMigrationLog(l.includes('Hata') ? 'ERROR' : 'SUCCESS', l));
       }
 
-      toast(`PostgreSQL verileri SQLite'a çekildi (${res.added_users || 0} yeni kullanıcı, ${res.added_workouts || 0} yeni seans)`, 'success');
+      const totalAdded = res.total_added != null ? res.total_added : ((res.added_users || 0) + (res.added_workouts || 0));
+      toast(`PostgreSQL verileri SQLite'a çekildi (toplam +${totalAdded} yeni kayıt, ${(res.tables || []).length || 16} tablo)`, 'success');
       loadDbManagementPage();
     } catch(e) {
       dbAddMigrationLog('ERROR', 'Aktarım başarısız: ' + e.message);
