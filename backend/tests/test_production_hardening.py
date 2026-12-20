@@ -331,6 +331,70 @@ def test_ai_coach_status_and_stream_flow(client, auth_headers, monkeypatch, capl
     assert unauth.status_code == 401
 
 
+def test_ai_coach_stream_falls_back_on_404_model(client, auth_headers, monkeypatch):
+    _reset_daily_usage_for_user(client, auth_headers)
+    monkeypatch.setattr(ai_coach, "GEMINI_API_KEY", "AIzaSyFallbackTestKey000000")
+    monkeypatch.setattr(ai_coach, "AI_COACH_GEMINI_MODEL", "gemini-missing-model")
+    monkeypatch.setattr(ai_coach, "AI_COACH_DAILY_LIMIT", 5)
+
+    clients = [
+        _FakeAsyncClient(_FakeStreamResponse(status_code=404, chunks=[], body=b'{"error":{"status":"NOT_FOUND","message":"Model not found"}}')),
+        _FakeAsyncClient(_FakeStreamResponse(status_code=200, chunks=[b'data: {"candidates":[{"content":{"parts":[{"text":"Yedek ok"}]}}]}\n\n'])),
+    ]
+    call_idx = {"i": 0}
+
+    def _factory():
+        idx = call_idx["i"]
+        call_idx["i"] += 1
+        return clients[idx]
+
+    monkeypatch.setattr(ai_coach, "_create_http_client", _factory)
+
+    res = client.post(
+        "/api/ai/coach/stream",
+        headers=auth_headers,
+        json={"system_prompt": "", "messages": [{"role": "user", "content": "Merhaba"}]},
+    )
+    assert res.status_code == 200
+    assert b"Yedek ok" in res.content
+    assert call_idx["i"] == 2
+    assert clients[0].closed is True
+    assert clients[1].closed is True
+    assert "gemini-missing-model" in (clients[0].last_url or "")
+    assert "gemini-3.5-flash-lite" in (clients[1].last_url or "")
+
+    st_after = client.get("/api/ai/coach/status", headers=auth_headers).json()
+    assert st_after["used_today"] == 1
+
+
+def test_ai_coach_stream_maps_api_key_invalid_400_to_502_without_leaking_key(client, auth_headers, monkeypatch, caplog):
+    _reset_daily_usage_for_user(client, auth_headers)
+    fake_secret = "AIzaSyInvalidKeySecret999999"
+    monkeypatch.setattr(ai_coach, "GEMINI_API_KEY", fake_secret)
+    monkeypatch.setattr(ai_coach, "AI_COACH_GEMINI_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setattr(ai_coach, "AI_COACH_DAILY_LIMIT", 5)
+
+    body = (
+        f'{{"error":{{"code":400,"message":"API key not valid. Please pass a valid API key. ({fake_secret})",'
+        f'"status":"INVALID_ARGUMENT","details":[{{"reason":"API_KEY_INVALID"}}]}}}}'
+    ).encode("utf-8")
+    err_client = _FakeAsyncClient(_FakeStreamResponse(status_code=400, chunks=[], body=body))
+    monkeypatch.setattr(ai_coach, "_create_http_client", lambda: err_client)
+
+    with caplog.at_level(logging.ERROR, logger="hypertrophy-x"):
+        caplog.clear()
+        res = client.post(
+            "/api/ai/coach/stream",
+            headers=auth_headers,
+            json={"system_prompt": "", "messages": [{"role": "user", "content": "Test"}]},
+        )
+    assert res.status_code == 502
+    assert "API anahtarı geçersiz" in res.json()["detail"]
+    assert fake_secret not in res.text
+    assert fake_secret not in caplog.text
+    assert err_client.closed is True
+
+
 def test_user_profile_dashboard_preferences_validation(client, auth_headers):
     import json
 

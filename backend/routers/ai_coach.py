@@ -1,4 +1,5 @@
 """Sunucu taraflı AI Koç (Gemini SSE proxy) ve günlük kota yönetimi."""
+import json
 import logging
 from datetime import datetime, timezone
 from typing import List, Literal
@@ -89,6 +90,22 @@ def _create_http_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=_GEMINI_STREAM_TIMEOUT)
 
 
+def _get_candidate_models() -> List[str]:
+    ordered = [
+        str(AI_COACH_GEMINI_MODEL or "").strip(),
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+    ]
+    seen = set()
+    candidates: List[str] = []
+    for item in ordered:
+        if item and item not in seen:
+            seen.add(item)
+            candidates.append(item)
+    return candidates
+
+
 def _build_gemini_payload(data: AICoachStreamRequest) -> dict:
     contents = [
         {
@@ -97,28 +114,81 @@ def _build_gemini_payload(data: AICoachStreamRequest) -> dict:
         }
         for msg in data.messages
     ]
-    payload: dict = {"contents": contents}
+    payload: dict = {
+        "contents": contents,
+        "generationConfig": {
+            "temperature": 0.4,
+            "maxOutputTokens": 2800,
+        },
+    }
     system_text = str(data.system_prompt or "").strip()
     if system_text:
         payload["systemInstruction"] = {"parts": [{"text": system_text}]}
     return payload
 
 
-def _map_upstream_error(status_code: int) -> HTTPException:
-    if status_code in (401, 403):
+def _extract_error_signals(body_text: str) -> tuple[str, str, list[str]]:
+    if not body_text:
+        return "", "", []
+    try:
+        parsed = json.loads(body_text)
+    except (ValueError, TypeError):
+        return "", "", []
+    if not isinstance(parsed, dict):
+        return "", "", []
+    err = parsed.get("error")
+    if not isinstance(err, dict):
+        return "", "", []
+    status = str(err.get("status") or "").strip().lower()
+    message = str(err.get("message") or "").strip().lower()
+    reasons: list[str] = []
+    details = err.get("details")
+    if isinstance(details, list):
+        for item in details:
+            if isinstance(item, dict) and item.get("reason"):
+                reasons.append(str(item["reason"]).strip().lower())
+    return status, message, reasons
+
+
+def _map_upstream_error(status_code: int, body_text: str = "", model: str = "") -> HTTPException:
+    err_status, err_message, err_reasons = _extract_error_signals(body_text)
+    combined = " ".join([err_status, err_message, *err_reasons])
+
+    if (
+        status_code in (401, 403)
+        or "api_key_invalid" in combined
+        or "api key not valid" in combined
+        or "permission_denied" in combined
+    ):
         return HTTPException(
             status_code=502,
             detail=(
-                "Sunucu yapay zeka servisi şu anda yetkilendirilemedi. "
-                "Lütfen daha sonra tekrar deneyin veya ayarlardan kendi API anahtarını ekle."
+                "Sunucu Gemini API anahtarı geçersiz veya yetkisiz. "
+                "Lütfen sunucu GEMINI_API_KEY ayarını kontrol edin veya ayarlardan kendi API anahtarını ekle."
             ),
         )
-    if status_code == 429:
+    if status_code == 404 or "not_found" in err_status:
+        return HTTPException(
+            status_code=502,
+            detail=(
+                f"Sunucu yapay zeka modeli bulunamadı ({model}). "
+                "Lütfen AI_COACH_GEMINI_MODEL ayarını kontrol edin."
+            ),
+        )
+    if status_code == 429 or "resource_exhausted" in err_status:
         return HTTPException(
             status_code=429,
             detail=(
                 "Yapay zeka servisi geçici olarak yoğun. "
                 "Lütfen biraz sonra tekrar deneyin veya ayarlardan kendi API anahtarını ekle."
+            ),
+        )
+    if status_code == 400 and "failed_precondition" in err_status:
+        return HTTPException(
+            status_code=502,
+            detail=(
+                "Sunucu yapay zeka servisi bölge veya hesap kısıtına takıldı (FAILED_PRECONDITION). "
+                "Lütfen ayarlardan kendi API anahtarını ekle."
             ),
         )
     if 400 <= status_code < 500:
@@ -174,38 +244,48 @@ async def stream_ai_coach_response(
             ),
         )
 
-    url = f"{_GEMINI_BASE_URL}/{AI_COACH_GEMINI_MODEL}:streamGenerateContent?alt=sse&key={api_key}"
+    candidates = _get_candidate_models()
     payload = _build_gemini_payload(data)
 
-    client = _create_http_client()
-    stream_ctx = client.stream(
-        "POST",
-        url,
-        json=payload,
-        headers={"Content-Type": "application/json"},
-    )
-    try:
-        upstream = await stream_ctx.__aenter__()
-    except httpx.TimeoutException:
-        await client.aclose()
-        logger.warning("AI Koç upstream zaman aşımı (user_id=%s, model=%s)", user_id, AI_COACH_GEMINI_MODEL)
-        raise HTTPException(
-            status_code=504,
-            detail="Yapay zeka servisi zaman aşımına uğradı. Lütfen tekrar dene.",
-        )
-    except httpx.HTTPError as exc:
-        await client.aclose()
-        logger.error(
-            "AI Koç upstream bağlantı hatası (user_id=%s): %s",
-            user_id,
-            _sanitize_error_text(str(exc), api_key),
-        )
-        raise HTTPException(
-            status_code=502,
-            detail="Yapay zeka servisine ulaşılamadı. Lütfen biraz sonra tekrar dene.",
-        )
+    client = None
+    stream_ctx = None
+    upstream = None
 
-    if upstream.status_code != 200:
+    for idx, candidate_model in enumerate(candidates):
+        url = f"{_GEMINI_BASE_URL}/{candidate_model}:streamGenerateContent?alt=sse&key={api_key}"
+        client = _create_http_client()
+        stream_ctx = client.stream(
+            "POST",
+            url,
+            json=payload,
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            upstream = await stream_ctx.__aenter__()
+        except httpx.TimeoutException:
+            await client.aclose()
+            logger.warning("AI Koç upstream zaman aşımı (user_id=%s, model=%s)", user_id, candidate_model)
+            raise HTTPException(
+                status_code=504,
+                detail="Yapay zeka servisi zaman aşımına uğradı. Lütfen tekrar dene.",
+            )
+        except httpx.HTTPError as exc:
+            await client.aclose()
+            logger.error(
+                "AI Koç upstream bağlantı hatası (user_id=%s, model=%s): %s",
+                user_id,
+                candidate_model,
+                _sanitize_error_text(str(exc), api_key),
+            )
+            raise HTTPException(
+                status_code=502,
+                detail="Yapay zeka servisine ulaşılamadı. Lütfen biraz sonra tekrar dene.",
+            )
+
+        if upstream.status_code == 200:
+            break
+
+        body_text = ""
         try:
             body_bytes = await upstream.aread()
             body_text = body_bytes.decode("utf-8", errors="ignore")
@@ -213,13 +293,27 @@ async def stream_ai_coach_response(
                 "AI Koç upstream HTTP %s (user_id=%s, model=%s): %s",
                 upstream.status_code,
                 user_id,
-                AI_COACH_GEMINI_MODEL,
+                candidate_model,
                 _sanitize_error_text(body_text, api_key),
             )
         finally:
             await stream_ctx.__aexit__(None, None, None)
             await client.aclose()
-        raise _map_upstream_error(upstream.status_code)
+
+        if upstream.status_code == 404 and idx < len(candidates) - 1:
+            logger.warning(
+                "AI Koç model=%s 404 döndü, yedek model deneniyor...",
+                candidate_model,
+            )
+            continue
+
+        raise _map_upstream_error(upstream.status_code, body_text, candidate_model)
+
+    if client is None or stream_ctx is None or upstream is None:
+        raise HTTPException(
+            status_code=502,
+            detail="Yapay zeka servisinde geçici bir hata oluştu. Lütfen biraz sonra tekrar dene.",
+        )
 
     _increment_usage(user_id, usage_date)
 

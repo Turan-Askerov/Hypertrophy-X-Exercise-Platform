@@ -64,7 +64,7 @@ ADMIN_SUPPORT_EMAIL = _clean_env_value(os.getenv("ADMIN_SUPPORT_EMAIL", "")) or 
 
 # Sunucu taraflı AI Koç (Gemini proxy) yapılandırması
 GEMINI_API_KEY = _clean_env_value(os.getenv("GEMINI_API_KEY", ""))
-AI_COACH_GEMINI_MODEL = _clean_env_value(os.getenv("AI_COACH_GEMINI_MODEL", "")) or "gemini-2.5-flash-lite"
+AI_COACH_GEMINI_MODEL = _clean_env_value(os.getenv("AI_COACH_GEMINI_MODEL", "")) or "gemini-3.5-flash-lite"
 AI_COACH_DAILY_LIMIT = max(1, int(os.getenv("AI_COACH_DAILY_LIMIT", "20")))
 
 
