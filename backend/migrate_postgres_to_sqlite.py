@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -102,11 +103,19 @@ def _adapt_for_sqlite(value: Any) -> Any:
     return value
 
 
+_ISO_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}")
+
+
 def _comparable(value: Any) -> Any:
     if value is None:
         return None
     if hasattr(value, "isoformat"):
         return value.isoformat().replace("+00:00", "Z")
+    if isinstance(value, str) and _ISO_TS_RE.match(value):
+        norm = value.replace(" ", "T", 1)
+        if norm.endswith("+00:00"):
+            norm = norm[:-6] + "Z"
+        return norm
     return value
 
 

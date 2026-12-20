@@ -230,7 +230,7 @@ def run_sqlite_to_postgres_migration(data: AdminMigrateRequest) -> Dict[str, Any
             total_upd += int(st["updated"])
             total_same += int(st["unchanged"])
             logs.append(
-                f"[SYNC] {tbl} ({label}): +{st['inserted']} eklendi, ~{st['updated']} güncellendi, "
+                f"[SYNC] {tbl} ({label}): +{st['inserted']} eklendi, ~{st['updated']} değiştirildi, "
                 f"={st['unchanged']} eşleşti{skip_txt} | Neon toplam: {totals.get(tbl, 0)} — {detail}"
             )
             table_reports.append({
@@ -245,10 +245,16 @@ def run_sqlite_to_postgres_migration(data: AdminMigrateRequest) -> Dict[str, Any
                 "detail": detail,
             })
 
-        logs.append(
-            f"[SUCCESS] SQLite ➔ PostgreSQL tamamlandı ({len(ALL_SYNC_TABLES)}/16 tablo | "
-            f"+{total_ins} eklendi, ~{total_upd} güncellendi, ={total_same} eşleşti)."
-        )
+        if total_ins == 0 and total_upd == 0:
+            logs.append(
+                f"[SUCCESS] Tüm {len(ALL_SYNC_TABLES)} tablo birebir eşleşti — "
+                f"0 eklendi, 0 değiştirildi (={total_same} kayıt zaten güncel)."
+            )
+        else:
+            logs.append(
+                f"[SUCCESS] SQLite ➔ PostgreSQL tamamlandı ({len(ALL_SYNC_TABLES)}/16 tablo | "
+                f"+{total_ins} eklendi, ~{total_upd} değiştirildi, ={total_same} eşleşti)."
+            )
 
         return {
             "success": True,
@@ -315,7 +321,7 @@ def run_postgres_to_sqlite_migration(data: AdminMigrateRequest) -> Dict[str, Any
             total_upd += int(st["updated"])
             total_same += int(st["unchanged"])
             logs.append(
-                f"[SYNC] {tbl} ({label}): +{st['inserted']} eklendi, ~{st['updated']} güncellendi, "
+                f"[SYNC] {tbl} ({label}): +{st['inserted']} eklendi, ~{st['updated']} değiştirildi, "
                 f"={st['unchanged']} eşleşti{skip_txt} | Bulut: {source_totals.get(tbl, 0)} ➔ "
                 f"SQLite: {target_totals.get(tbl, 0)} — {detail}"
             )
@@ -331,10 +337,16 @@ def run_postgres_to_sqlite_migration(data: AdminMigrateRequest) -> Dict[str, Any
                 "detail": detail,
             })
 
-        logs.append(
-            f"[SUCCESS] PostgreSQL ➔ SQLite tamamlandı ({len(ALL_SYNC_TABLES)}/16 tablo | "
-            f"+{total_ins} eklendi, ~{total_upd} güncellendi, ={total_same} eşleşti)."
-        )
+        if total_ins == 0 and total_upd == 0:
+            logs.append(
+                f"[SUCCESS] Tüm {len(ALL_SYNC_TABLES)} tablo birebir eşleşti — "
+                f"0 eklendi, 0 değiştirildi (={total_same} kayıt zaten güncel)."
+            )
+        else:
+            logs.append(
+                f"[SUCCESS] PostgreSQL ➔ SQLite tamamlandı ({len(ALL_SYNC_TABLES)}/16 tablo | "
+                f"+{total_ins} eklendi, ~{total_upd} değiştirildi, ={total_same} eşleşti)."
+            )
 
         return {
             "success": True,
