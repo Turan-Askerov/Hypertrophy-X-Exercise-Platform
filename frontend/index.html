@@ -11002,6 +11002,8 @@ input[type="number"].edit-input {
 .admin-terminal-tag.warn { color: #fbbf24; text-shadow: 0 0 8px rgba(251, 191, 36, 0.4); }
 .admin-terminal-tag.error { color: #f87171; text-shadow: 0 0 8px rgba(248, 113, 113, 0.4); }
 .admin-terminal-tag.system { color: #c084fc; text-shadow: 0 0 8px rgba(192, 132, 252, 0.4); }
+.admin-terminal-tag.table { color: #a78bfa; text-shadow: 0 0 8px rgba(167, 139, 250, 0.4); }
+.admin-terminal-tag.sync { color: #2dd4bf; text-shadow: 0 0 8px rgba(45, 212, 191, 0.4); }
 
 .admin-terminal-text {
   color: #e2e8f0;
@@ -29507,7 +29509,7 @@ input[type="number"].edit-input {
                 </div>
                 <button class="btn btn-sm btn-secondary" onclick="dbClearMigrationLog()">Temizle</button>
               </div>
-              <div class="admin-terminal-log" id="dbMigrationTerminalLog" style="max-height:360px;">
+              <div class="admin-terminal-log" id="dbMigrationTerminalLog" style="max-height:420px;">
                 <div class="admin-terminal-line">
                   <span class="admin-terminal-time">[READY]</span>
                   <span class="admin-terminal-tag info">[MIGRATION]</span>
@@ -41546,16 +41548,28 @@ function dbAddMigrationLog(type, message) {
   if (!container) return;
   const now = new Date();
   const timeStr = `[${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}]`;
+
+  let resolvedType = String(type || 'INFO').toUpperCase();
+  let cleanMessage = String(message ?? '');
+  const prefixMatch = cleanMessage.match(/^\[(INFO|TABLE|SYNC|SUCCESS|WARN|ERROR|SYSTEM)\]\s*(.*)$/);
+  if (prefixMatch) {
+    resolvedType = prefixMatch[1];
+    cleanMessage = prefixMatch[2];
+  }
+
+  let tagClass = 'info';
+  let tagText = `[${resolvedType}]`;
+  if (resolvedType === 'SUCCESS') { tagClass = 'success'; }
+  else if (resolvedType === 'WARN') { tagClass = 'warn'; }
+  else if (resolvedType === 'ERROR') { tagClass = 'error'; }
+  else if (resolvedType === 'TABLE') { tagClass = 'table'; }
+  else if (resolvedType === 'SYNC') { tagClass = 'sync'; }
+  else if (resolvedType === 'SYSTEM') { tagClass = 'system'; }
+  else { tagClass = 'info'; tagText = '[INFO]'; }
+
   const line = document.createElement('div');
   line.className = 'admin-terminal-line';
-  
-  let tagClass = 'info';
-  let tagText = '[INFO]';
-  if (type === 'SUCCESS') { tagClass = 'success'; tagText = '[SUCCESS]'; }
-  else if (type === 'WARN') { tagClass = 'warn'; tagText = '[WARN]'; }
-  else if (type === 'ERROR') { tagClass = 'error'; tagText = '[ERROR]'; }
-
-  line.innerHTML = `<span class="admin-terminal-time">${timeStr}</span><span class="admin-terminal-tag ${tagClass}">${tagText}</span><span>${escapeHtml(message)}</span>`;
+  line.innerHTML = `<span class="admin-terminal-time">${timeStr}</span><span class="admin-terminal-tag ${tagClass}">${tagText}</span><span class="admin-terminal-text">${escapeHtml(cleanMessage)}</span>`;
   container.appendChild(line);
   container.scrollTop = container.scrollHeight;
 }
@@ -41585,7 +41599,7 @@ async function dbMigrateSqliteToPostgres() {
     });
 
     if (res.logs && Array.isArray(res.logs)) {
-      res.logs.forEach(l => dbAddMigrationLog(l.includes('Hata') ? 'ERROR' : 'SUCCESS', l));
+      res.logs.forEach(l => dbAddMigrationLog(l.includes('Hata') ? 'ERROR' : 'INFO', l));
     }
 
     if (res.dry_run) {

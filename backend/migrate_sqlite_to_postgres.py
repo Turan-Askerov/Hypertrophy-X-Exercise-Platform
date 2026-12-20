@@ -842,6 +842,111 @@ def read_sqlite_snapshot(sqlite_path: Path) -> dict[str, list[dict[str, Any]]]:
         source.close()
 
 
+def build_table_details(snap: dict[str, list[dict[str, Any]]]) -> dict[str, str]:
+    """Her tablo için hassas veri (parola/hash/e-posta) içermeyen eşleştirme özeti üretir."""
+    details: dict[str, str] = {}
+
+    users = snap.get("users", [])
+    usernames = [str(r.get("username") or "").strip() for r in users if r.get("username")]
+    if usernames:
+        sample = ", ".join(usernames[:5])
+        suffix = f" +{len(usernames) - 5}" if len(usernames) > 5 else ""
+        details["users"] = f"{len(users)} hesap ({sample}{suffix})"
+    else:
+        details["users"] = "0 hesap"
+
+    athletes = snap.get("athlete_profiles", [])
+    goals = sorted({str(r.get("goal") or "").strip() for r in athletes if r.get("goal")})
+    goal_txt = f" — hedefler: {', '.join(goals[:4])}" if goals else ""
+    details["athlete_profiles"] = f"{len(athletes)} sporcu profili{goal_txt}"
+
+    avatars = snap.get("user_avatars", [])
+    details["user_avatars"] = f"{len(avatars)} profil fotoğrafı"
+
+    admins = snap.get("admin_roles", [])
+    roles = sorted({str(r.get("role_title") or "").strip() for r in admins if r.get("role_title")})
+    details["admin_roles"] = f"{len(admins)} yönetici rolü" + (f" ({', '.join(roles[:2])})" if roles else "")
+
+    progs = snap.get("training_programs", [])
+    custom_cnt = sum(1 for r in progs if str(r.get("source")) == "custom")
+    expert_cnt = sum(1 for r in progs if str(r.get("source")) == "expert")
+    details["training_programs"] = f"{len(progs)} program ({custom_cnt} custom + {expert_cnt} expert)"
+
+    prefs = snap.get("user_preferences", [])
+    details["user_preferences"] = f"{len(prefs)} kullanıcı tercihi (PR, bildirim, egzersiz/ekipman)"
+
+    experts = snap.get("expert_profiles", [])
+    details["expert_profiles"] = f"{len(experts)} uzman profili (DOMS, ekipman, sakatlık)"
+
+    workouts = snap.get("workouts", [])
+    w_dates = sorted(str(r.get("date") or "")[:10] for r in workouts if r.get("date"))
+    details["workouts"] = (
+        f"{len(workouts)} seans ({w_dates[0]} .. {w_dates[-1]})"
+        if w_dates
+        else "0 seans"
+    )
+
+    nutri = snap.get("nutrition_logs", [])
+    n_dates = sorted(str(r.get("log_date") or "")[:10] for r in nutri if r.get("log_date"))
+    details["nutrition_logs"] = (
+        f"{len(nutri)} günlük beslenme ({n_dates[0]} .. {n_dates[-1]})"
+        if n_dates
+        else "0 günlük beslenme"
+    )
+
+    body = snap.get("body_measurement_logs", [])
+    b_dates = sorted(str(r.get("recorded_date") or "")[:10] for r in body if r.get("recorded_date"))
+    details["body_measurement_logs"] = (
+        f"{len(body)} vücut ölçümü ({b_dates[0]} .. {b_dates[-1]})"
+        if b_dates
+        else "0 vücut ölçümü"
+    )
+
+    sessions = snap.get("ai_chat_sessions", [])
+    titles = [str(r.get("title") or "").strip()[:26] for r in sessions if r.get("title")]
+    if titles:
+        sample = ", ".join(titles[:2])
+        suffix = f" +{len(titles) - 2}" if len(titles) > 2 else ""
+        details["ai_chat_sessions"] = f"{len(sessions)} sohbet ({sample}{suffix})"
+    else:
+        details["ai_chat_sessions"] = "0 sohbet"
+
+    msgs = snap.get("ai_chat_messages", [])
+    msg_sessions = len({str(r.get("session_id") or "") for r in msgs if r.get("session_id")})
+    details["ai_chat_messages"] = f"{len(msgs)} mesaj / {msg_sessions} sohbet" if msgs else "0 mesaj"
+
+    mem_settings = snap.get("ai_coach_memory_settings", [])
+    note_chars = sum(len(str(r.get("personal_profile_notes") or "")) for r in mem_settings)
+    details["ai_coach_memory_settings"] = (
+        f"{len(mem_settings)} kullanıcı ayarı (kişisel not: {note_chars} karakter)"
+        if mem_settings
+        else "0 kullanıcı ayarı"
+    )
+
+    memories = snap.get("ai_coach_memories", [])
+    cats = sorted({str(r.get("category") or "") for r in memories if r.get("category")})
+    details["ai_coach_memories"] = (
+        f"{len(memories)} aktif hafıza ({', '.join(cats[:3])})"
+        if memories
+        else "0 hafıza kaydı"
+    )
+
+    usage = snap.get("ai_coach_daily_usage", [])
+    details["ai_coach_daily_usage"] = f"{len(usage)} günlük AI kota kaydı"
+
+    tickets = snap.get("support_tickets", [])
+    status_counts: dict[str, int] = {}
+    for r in tickets:
+        st = str(r.get("status") or "open")
+        status_counts[st] = status_counts.get(st, 0) + 1
+    st_txt = ", ".join(f"{k}:{v}" for k, v in sorted(status_counts.items()))
+    details["support_tickets"] = (
+        f"{len(tickets)} destek talebi ({st_txt})" if tickets else "0 destek talebi"
+    )
+
+    return details
+
+
 def merge_sqlite_to_postgres(
     sqlite_path: Path,
     database_url: str,

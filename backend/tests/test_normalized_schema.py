@@ -319,3 +319,121 @@ def test_admin_migration_covers_all_16_tables():
     assert set(ALL_SYNC_TABLES) == expected
     assert len(ALL_SYNC_TABLES) == 16
     assert [spec[0] for spec in SYNC_TABLE_SPECS] == list(ALL_SYNC_TABLES)
+
+
+def test_admin_migration_dry_run_reports_all_16_tables_with_details(client):
+    from models.schemas import AdminMigrateRequest
+    from services.migration_service import run_sqlite_to_postgres_migration
+
+    res = run_sqlite_to_postgres_migration(
+        AdminMigrateRequest(database_url="postgresql://user:pass@localhost/db", dry_run=True)
+    )
+    assert res["success"] is True
+    assert res["dry_run"] is True
+    assert len(res["table_reports"]) == 16
+    assert all(r["table"] and r["label"] and r["detail"] for r in res["table_reports"])
+    assert any("[TABLE] users (" in line for line in res["logs"])
+    assert any("[TABLE] ai_chat_sessions (" in line for line in res["logs"])
+    assert any("[TABLE] nutrition_logs (" in line for line in res["logs"])
+
+
+def test_pull_pg_snapshot_maps_users_by_username_and_is_idempotent(tmp_path):
+    from core.database import init_db
+    import os
+    from migrate_postgres_to_sqlite import merge_pg_snapshot_into_sqlite
+
+    db_path = tmp_path / "target.db"
+    prev_db = os.environ.get("DB_PATH")
+    os.environ["DB_PATH"] = str(db_path)
+    try:
+        init_db()
+    finally:
+        if prev_db is None:
+            os.environ.pop("DB_PATH", None)
+        else:
+            os.environ["DB_PATH"] = prev_db
+
+    # Yerelde 'tur' kullanıcısını id=11 olarak aç
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "INSERT INTO users (id, username, email, role, is_admin, is_active) VALUES (11, 'tur', 'tur@test.com', 'athlete', 0, 1)"
+    )
+    conn.execute("INSERT INTO athlete_profiles (user_id, weight, goal) VALUES (11, 78.0, 'bulk')")
+    conn.commit()
+    conn.close()
+
+    # Bulutta aynı 'tur' kullanıcısı id=10 olsun!
+    pg_snap = {
+        "users": [
+            {
+                "id": 10, "username": "tur", "email": "tur@test.com",
+                "password_hash": "", "password_salt": "", "role": "athlete",
+                "is_admin": 0, "is_active": 1, "password_changed_at": None,
+                "email_changed_at": None, "created_at": "2026-08-01", "updated_at": "2026-08-02",
+            }
+        ],
+        "athlete_profiles": [
+            {
+                "user_id": 10, "nickname": "Turan", "age": 22, "gender": "male",
+                "height": 180.0, "weight": 80.0, "target_weight": 85.0,
+                "fitness_level": "Intermediate", "goal": "hypertrophy",
+                "days_per_week": 5, "session_time_mins": 75, "stagnation_detected": 0,
+                "created_at": "2026-08-01", "updated_at": "2026-08-02",
+            }
+        ],
+        "nutrition_logs": [
+            {
+                "id": 1, "user_id": 10, "log_date": "2026-12-01",
+                "calories": 2600.0, "protein": 160.0, "carbs": 300.0, "fat": 70.0,
+                "notes": "bulut", "created_at": "2026-12-01", "updated_at": "2026-12-01",
+            }
+        ],
+        "ai_chat_sessions": [
+            {
+                "id": "chat-cross-1", "user_id": 10, "title": "Çapraz ID Test",
+                "provider": "gemini", "model": "gemini-3.5-flash-lite", "is_pinned": 1,
+                "created_at": "2026-12-01", "updated_at": "2026-12-01",
+            }
+        ],
+        "ai_chat_messages": [
+            {
+                "id": 99, "session_id": "chat-cross-1", "role": "user",
+                "content": "Merhaba", "structured_payload": None, "created_at": "2026-12-01",
+            }
+        ],
+        "ai_coach_memories": [
+            {
+                "id": "mem-cross-1", "user_id": 10, "category": "preference",
+                "exercise_name": "Row Machine", "muscle_group": "Sırt",
+                "summary": "Row Machine tercih ediyor", "effective_from": "2026-12-01",
+                "source": "auto", "source_session_id": "chat-cross-1", "status": "active",
+                "created_at": "2026-12-01", "updated_at": "2026-12-01",
+            }
+        ],
+    }
+
+    s1, _src1, tgt1, det1 = merge_pg_snapshot_into_sqlite(pg_snap, db_path)
+    assert s1["users"]["inserted"] == 0
+    assert s1["athlete_profiles"]["updated"] == 1
+    assert s1["nutrition_logs"]["inserted"] == 1
+    assert s1["ai_chat_sessions"]["inserted"] == 1
+    assert s1["ai_chat_messages"]["inserted"] == 1
+    assert s1["ai_coach_memories"]["inserted"] == 1
+    assert "tur" in det1["users"]
+    assert tgt1["nutrition_logs"] == 1
+
+    # İkinci kez çalıştırıldığında sıfır duplikasyon olmalı
+    s2, _src2, tgt2, _det2 = merge_pg_snapshot_into_sqlite(pg_snap, db_path)
+    assert s2["users"]["inserted"] == 0
+    assert s2["nutrition_logs"]["inserted"] == 0
+    assert s2["ai_chat_sessions"]["inserted"] == 0
+    assert s2["ai_chat_messages"]["inserted"] == 0
+    assert s2["ai_coach_memories"]["inserted"] == 0
+    assert tgt2["nutrition_logs"] == 1
+    assert tgt2["ai_chat_messages"] == 1
+
+    check = sqlite3.connect(db_path)
+    assert check.execute("SELECT user_id FROM nutrition_logs WHERE log_date = '2026-12-01'").fetchone()[0] == 11
+    assert check.execute("SELECT user_id FROM ai_coach_memories WHERE id = 'mem-cross-1'").fetchone()[0] == 11
+    assert check.execute("PRAGMA foreign_key_check").fetchall() == []
+    check.close()

@@ -30,6 +30,25 @@ ALL_SYNC_TABLES: tuple[str, ...] = (
     "support_tickets",
 )
 
+TABLE_LABELS: Dict[str, str] = {
+    "users": "Kullanıcı Hesapları",
+    "athlete_profiles": "Sporcu Profilleri",
+    "user_avatars": "Profil Fotoğrafları",
+    "admin_roles": "Yönetici Rolleri",
+    "training_programs": "Antrenman Programları",
+    "user_preferences": "Kullanıcı Tercihleri",
+    "expert_profiles": "Uzman Sistemi Verileri",
+    "workouts": "Antrenman Kayıtları",
+    "nutrition_logs": "Günlük Beslenme Kayıtları",
+    "body_measurement_logs": "Vücut Ölçümleri",
+    "ai_chat_sessions": "AI Sohbet Oturumları",
+    "ai_chat_messages": "AI Sohbet Mesajları",
+    "ai_coach_memory_settings": "AI Kişisel Ayarları",
+    "ai_coach_memories": "AI Hafıza Kayıtları",
+    "ai_coach_daily_usage": "AI Günlük Kullanım Kotası",
+    "support_tickets": "Destek Talepleri",
+}
+
 
 def resolve_migration_database_url(input_url: Optional[str] = None) -> str:
     """Aktarım ve eşitleme için PostgreSQL bağlantı adresini güvenli ve dinamik olarak çözümler."""
@@ -110,7 +129,7 @@ def _format_pg_error(raw_err: str) -> str:
 
 
 def run_sqlite_to_postgres_migration(data: AdminMigrateRequest) -> Dict[str, Any]:
-    """SQLite'taki tüm 16 tabloyu PostgreSQL'e güvenle aktarır ve birleştirir."""
+    """SQLite'taki tüm 16 tabloyu PostgreSQL'e güvenle aktarır ve detaylarıyla raporlar."""
     db_url = resolve_migration_database_url(data.database_url)
     if not db_url:
         raise HTTPException(
@@ -142,7 +161,7 @@ def run_sqlite_to_postgres_migration(data: AdminMigrateRequest) -> Dict[str, Any
                     "Yerel SQLite dosyası bulunmadığı için aktarım gerekmemektedir."
                 ),
                 "logs": [
-                    "Bilgi: Uygulama PostgreSQL modunda çalışıyor, yerel SQLite aktarımına gerek yoktur."
+                    "[INFO] Uygulama PostgreSQL modunda çalışıyor, yerel SQLite aktarımına gerek yoktur."
                 ],
             }
         raise HTTPException(status_code=404, detail=f"Kaynak SQLite dosyası bulunamadı: {sqlite_path}")
@@ -150,22 +169,37 @@ def run_sqlite_to_postgres_migration(data: AdminMigrateRequest) -> Dict[str, Any
     import migrate_sqlite_to_postgres as m_sq2pg
 
     logs: List[str] = []
-
-    def log(msg: str) -> None:
-        logs.append(msg)
-
+    table_reports: List[Dict[str, Any]] = []
     snap = m_sq2pg.read_sqlite_snapshot(sqlite_path)
     source_counts = {tbl: len(snap.get(tbl, [])) for tbl in ALL_SYNC_TABLES}
-    log(f"Kaynak SQLite denetlendi ({len(ALL_SYNC_TABLES)} tablo):")
-    for tbl in ALL_SYNC_TABLES:
-        log(f"  • [{tbl}] Kaynak: {source_counts[tbl]} satır")
+    details = m_sq2pg.build_table_details(snap)
+
+    logs.append(f"[INFO] Kaynak SQLite tarandı: {len(ALL_SYNC_TABLES)} normalize tablo hazır.")
 
     if data.dry_run:
-        log("Dry-run modu aktif: Hedef PostgreSQL'e hiçbir veri yazılmadı.")
+        for tbl in ALL_SYNC_TABLES:
+            label = TABLE_LABELS.get(tbl, tbl)
+            detail = details.get(tbl, "")
+            logs.append(f"[TABLE] {tbl} ({label}) — {detail}")
+            table_reports.append({
+                "table": tbl,
+                "label": label,
+                "source_count": source_counts[tbl],
+                "inserted": 0,
+                "updated": 0,
+                "unchanged": source_counts[tbl],
+                "total": source_counts[tbl],
+                "detail": detail,
+            })
+        logs.append(
+            f"[INFO] Dry-run tamamlandı ({len(ALL_SYNC_TABLES)}/16 tablo denetlendi). "
+            "PostgreSQL'e hiçbir kayıt yazılmadı."
+        )
         return {
             "success": True,
             "dry_run": True,
             "tables": list(ALL_SYNC_TABLES),
+            "table_reports": table_reports,
             "logs": logs,
             "source_counts": {
                 **source_counts,
@@ -174,7 +208,6 @@ def run_sqlite_to_postgres_migration(data: AdminMigrateRequest) -> Dict[str, Any
         }
 
     migration_key = "hypertrophy-x-v4.1"
-
     try:
         summary, totals = m_sq2pg.merge_sqlite_to_postgres(
             sqlite_path=sqlite_path,
@@ -185,22 +218,43 @@ def run_sqlite_to_postgres_migration(data: AdminMigrateRequest) -> Dict[str, Any
             "expert_profiles", {"inserted": 0, "updated": 0, "unchanged": 0, "skipped_orphan": 0}
         )
 
-        log(f"PostgreSQL birleştirme özeti ({len(ALL_SYNC_TABLES)} tablo):")
+        total_ins = total_upd = total_same = 0
         for tbl in ALL_SYNC_TABLES:
             st = summary.get(
                 tbl, {"inserted": 0, "updated": 0, "unchanged": 0, "skipped_orphan": 0}
             )
+            label = TABLE_LABELS.get(tbl, tbl)
+            detail = details.get(tbl, "")
             skip_txt = f", skip={st['skipped_orphan']}" if st.get("skipped_orphan") else ""
-            log(
-                f"  • [{tbl}] +{st['inserted']} eklendi, ~{st['updated']} güncellendi, "
-                f"={st['unchanged']} değişmedi{skip_txt} | Toplam: {totals.get(tbl, 0)}"
+            total_ins += int(st["inserted"])
+            total_upd += int(st["updated"])
+            total_same += int(st["unchanged"])
+            logs.append(
+                f"[SYNC] {tbl} ({label}): +{st['inserted']} eklendi, ~{st['updated']} güncellendi, "
+                f"={st['unchanged']} eşleşti{skip_txt} | Neon toplam: {totals.get(tbl, 0)} — {detail}"
             )
-        log("SQLite -> PostgreSQL tüm tablolar aktarımı ve birleştirmesi başarıyla tamamlandı!")
+            table_reports.append({
+                "table": tbl,
+                "label": label,
+                "source_count": source_counts[tbl],
+                "inserted": int(st["inserted"]),
+                "updated": int(st["updated"]),
+                "unchanged": int(st["unchanged"]),
+                "skipped_orphan": int(st.get("skipped_orphan", 0)),
+                "total": int(totals.get(tbl, 0)),
+                "detail": detail,
+            })
+
+        logs.append(
+            f"[SUCCESS] SQLite ➔ PostgreSQL tamamlandı ({len(ALL_SYNC_TABLES)}/16 tablo | "
+            f"+{total_ins} eklendi, ~{total_upd} güncellendi, ={total_same} eşleşti)."
+        )
 
         return {
             "success": True,
             "dry_run": False,
             "tables": list(ALL_SYNC_TABLES),
+            "table_reports": table_reports,
             "summary": summary,
             "target_totals": {
                 **totals,
@@ -210,12 +264,12 @@ def run_sqlite_to_postgres_migration(data: AdminMigrateRequest) -> Dict[str, Any
         }
     except Exception as e:
         friendly_err = f"PostgreSQL aktarımı başarısız: {_format_pg_error(str(e))}"
-        log(f"Hata: {friendly_err}")
+        logs.append(f"[ERROR] {friendly_err}")
         raise HTTPException(status_code=400, detail=friendly_err)
 
 
 def run_postgres_to_sqlite_migration(data: AdminMigrateRequest) -> Dict[str, Any]:
-    """PostgreSQL'deki tüm 16 tabloyu yerel SQLite'a çeker ve senkronize eder."""
+    """PostgreSQL'deki tüm 16 tabloyu kullanıcı adı eşlemesiyle yerel SQLite'a çeker."""
     db_url = resolve_migration_database_url(data.database_url)
     if not db_url:
         raise HTTPException(
@@ -239,36 +293,68 @@ def run_postgres_to_sqlite_migration(data: AdminMigrateRequest) -> Dict[str, Any
     import migrate_postgres_to_sqlite as m_pg2sq
 
     sqlite_path = Path(DB_PATH).resolve()
-    logs: List[str] = []
+    logs: List[str] = [
+        f"[INFO] PostgreSQL veritabanına bağlanılıyor ({len(ALL_SYNC_TABLES)} tablo, username eşlemeli)..."
+    ]
+    table_reports: List[Dict[str, Any]] = []
 
-    def log(msg: str) -> None:
-        logs.append(msg)
-
-    log(f"PostgreSQL veritabanına bağlanılıyor ({len(ALL_SYNC_TABLES)} tablo)...")
     try:
-        source_totals, added_counts = m_pg2sq.pull_postgres_to_sqlite(db_url, sqlite_path)
+        summary, source_totals, target_totals, details = m_pg2sq.pull_postgres_to_sqlite_detailed(
+            db_url, sqlite_path
+        )
+        added_counts = {tbl: int(summary.get(tbl, {}).get("inserted", 0)) for tbl in ALL_SYNC_TABLES}
+        total_ins = total_upd = total_same = 0
         for tbl in ALL_SYNC_TABLES:
-            log(
-                f"  • [{tbl}] Bulut: {source_totals.get(tbl, 0)} | "
-                f"Yerel SQLite'a eklenen: +{added_counts.get(tbl, 0)}"
+            st = summary.get(
+                tbl, {"inserted": 0, "updated": 0, "unchanged": 0, "skipped_orphan": 0}
             )
-        total_added = sum(added_counts.values())
-        log(f"PostgreSQL -> SQLite aktarımı tamamlandı (toplam +{total_added} yeni satır).")
+            label = TABLE_LABELS.get(tbl, tbl)
+            detail = details.get(tbl, "")
+            skip_txt = f", skip={st['skipped_orphan']}" if st.get("skipped_orphan") else ""
+            total_ins += int(st["inserted"])
+            total_upd += int(st["updated"])
+            total_same += int(st["unchanged"])
+            logs.append(
+                f"[SYNC] {tbl} ({label}): +{st['inserted']} eklendi, ~{st['updated']} güncellendi, "
+                f"={st['unchanged']} eşleşti{skip_txt} | Bulut: {source_totals.get(tbl, 0)} ➔ "
+                f"SQLite: {target_totals.get(tbl, 0)} — {detail}"
+            )
+            table_reports.append({
+                "table": tbl,
+                "label": label,
+                "source_count": int(source_totals.get(tbl, 0)),
+                "inserted": int(st["inserted"]),
+                "updated": int(st["updated"]),
+                "unchanged": int(st["unchanged"]),
+                "skipped_orphan": int(st.get("skipped_orphan", 0)),
+                "total": int(target_totals.get(tbl, 0)),
+                "detail": detail,
+            })
+
+        logs.append(
+            f"[SUCCESS] PostgreSQL ➔ SQLite tamamlandı ({len(ALL_SYNC_TABLES)}/16 tablo | "
+            f"+{total_ins} eklendi, ~{total_upd} güncellendi, ={total_same} eşleşti)."
+        )
 
         return {
             "success": True,
             "tables": list(ALL_SYNC_TABLES),
+            "table_reports": table_reports,
+            "summary": summary,
             "added_counts": added_counts,
-            "total_added": total_added,
+            "total_added": total_ins,
+            "total_updated": total_upd,
+            "total_unchanged": total_same,
             "added_users": added_counts.get("users", 0),
             "added_workouts": added_counts.get("workouts", 0),
             "added_profiles": added_counts.get("expert_profiles", 0),
             "added_athlete_profiles": added_counts.get("athlete_profiles", 0),
             "added_admin_roles": added_counts.get("admin_roles", 0),
             "source_totals": source_totals,
+            "target_totals": target_totals,
             "logs": logs,
         }
     except Exception as e:
         friendly_err = f"SQLite aktarımı başarısız: {_format_pg_error(str(e))}"
-        log(f"Hata: {friendly_err}")
+        logs.append(f"[ERROR] {friendly_err}")
         raise HTTPException(status_code=400, detail=friendly_err)
