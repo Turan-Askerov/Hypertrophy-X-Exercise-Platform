@@ -437,3 +437,25 @@ def test_pull_pg_snapshot_maps_users_by_username_and_is_idempotent(tmp_path):
     assert check.execute("SELECT user_id FROM ai_coach_memories WHERE id = 'mem-cross-1'").fetchone()[0] == 11
     assert check.execute("PRAGMA foreign_key_check").fetchall() == []
     check.close()
+
+
+def test_init_db_preserves_admin_password_hash_when_unchanged(client):
+    from core.config import ADMIN_USERNAME
+    from core.database import init_db
+
+    conn = get_db()
+    before_hash = conn.execute(
+        "SELECT password_hash FROM users WHERE username = ?", (ADMIN_USERNAME,)
+    ).fetchone()[0]
+    conn.close()
+
+    init_db()
+
+    conn = get_db()
+    after_hash = conn.execute(
+        "SELECT password_hash FROM users WHERE username = ?", (ADMIN_USERNAME,)
+    ).fetchone()[0]
+    conn.close()
+
+    assert before_hash
+    assert after_hash == before_hash

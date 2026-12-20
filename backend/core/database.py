@@ -22,7 +22,7 @@ from core.config import (
     DATABASE_URL,
     DB_PATH,
 )
-from core.security import _hash_password
+from core.security import _hash_password, _verify_password
 from postgres_schema import POSTGRES_SCHEMA_STATEMENTS
 
 logger = logging.getLogger("hypertrophy-x")
@@ -503,22 +503,32 @@ def init_db():
 
     conn.commit()
 
-    # Admin hesabı env parolasını otorite kabul eder
-    admin_exists = cur.execute(
-        "SELECT id FROM users WHERE username = ?", (ADMIN_USERNAME,)
+    # Admin hesabı env parolasını otorite kabul eder; parola ve rol zaten eşleşiyorsa hash yenilenmez
+    admin_row = cur.execute(
+        "SELECT id, password_hash, password_salt, role, is_admin FROM users WHERE username = ?",
+        (ADMIN_USERNAME,),
     ).fetchone()
-    admin_hash = _hash_password(ADMIN_PASSWORD_PLAIN)
-    if not admin_exists:
+    if not admin_row:
+        admin_hash = _hash_password(ADMIN_PASSWORD_PLAIN)
         cur.execute(
             "INSERT INTO users (username, password_hash, password_salt, role, is_active, is_admin) "
             "VALUES (?, ?, '', 'admin', 1, 1)",
             (ADMIN_USERNAME, admin_hash),
         )
     else:
-        cur.execute(
-            "UPDATE users SET role = 'admin', is_admin = 1, password_hash = ?, password_salt = '' WHERE username = ?",
-            (admin_hash, ADMIN_USERNAME),
+        existing_hash = str(admin_row["password_hash"] if isinstance(admin_row, (dict, sqlite3.Row)) else admin_row[1] or "")
+        existing_salt = str(admin_row["password_salt"] if isinstance(admin_row, (dict, sqlite3.Row)) else admin_row[2] or "")
+        existing_role = str(admin_row["role"] if isinstance(admin_row, (dict, sqlite3.Row)) else admin_row[3] or "")
+        existing_is_admin = bool(admin_row["is_admin"] if isinstance(admin_row, (dict, sqlite3.Row)) else admin_row[4])
+        password_matches = bool(existing_hash) and _verify_password(
+            ADMIN_PASSWORD_PLAIN, existing_hash, existing_salt
         )
+        if not password_matches or existing_role != "admin" or not existing_is_admin:
+            admin_hash = _hash_password(ADMIN_PASSWORD_PLAIN)
+            cur.execute(
+                "UPDATE users SET role = 'admin', is_admin = 1, password_hash = ?, password_salt = '' WHERE username = ?",
+                (admin_hash, ADMIN_USERNAME),
+            )
     conn.commit()
 
     # Sporcu ve Admin profillerini senkronize et (yalnızca eksik user_id satırları açılır)
@@ -530,14 +540,12 @@ def init_db():
                 WHERE (is_admin = 0 AND username != %s)
                 ON CONFLICT (user_id) DO NOTHING
             """, (ADMIN_USERNAME,))
-            cur.execute("UPDATE users SET role = 'admin', is_admin = 1 WHERE username = %s", (ADMIN_USERNAME,))
         else:
             cur.execute("""
                 INSERT OR IGNORE INTO athlete_profiles (user_id)
                 SELECT id FROM users
                 WHERE (is_admin = 0 AND username != ?)
             """, (ADMIN_USERNAME,))
-            cur.execute("UPDATE users SET role = 'admin', is_admin = 1 WHERE username = ?", (ADMIN_USERNAME,))
         conn.commit()
     except Exception as e:
         logger.warning(f"Sporcu/Admin profil ayrıştırma migrasyonu uyarısı: {e}")
