@@ -395,6 +395,34 @@ def test_ai_coach_stream_maps_api_key_invalid_400_to_502_without_leaking_key(cli
     assert err_client.closed is True
 
 
+def test_ai_coach_stream_maps_402_prepay_to_502_without_leaking_key(client, auth_headers, monkeypatch, caplog):
+    _reset_daily_usage_for_user(client, auth_headers)
+    fake_secret = "AIzaSyPrepayKeySecret888888"
+    monkeypatch.setattr(ai_coach, "GEMINI_API_KEY", fake_secret)
+    monkeypatch.setattr(ai_coach, "AI_COACH_GEMINI_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setattr(ai_coach, "AI_COACH_DAILY_LIMIT", 5)
+
+    body = (
+        f'{{"error":{{"code":402,"message":"Your prepayment credits are depleted. ({fake_secret})",'
+        f'"status":"RESOURCE_EXHAUSTED"}}}}'
+    ).encode("utf-8")
+    err_client = _FakeAsyncClient(_FakeStreamResponse(status_code=402, chunks=[], body=body))
+    monkeypatch.setattr(ai_coach, "_create_http_client", lambda: err_client)
+
+    with caplog.at_level(logging.ERROR, logger="hypertrophy-x"):
+        caplog.clear()
+        res = client.post(
+            "/api/ai/coach/stream",
+            headers=auth_headers,
+            json={"system_prompt": "", "messages": [{"role": "user", "content": "Test"}]},
+        )
+    assert res.status_code == 502
+    assert "HTTP 402" in res.json()["detail"]
+    assert fake_secret not in res.text
+    assert fake_secret not in caplog.text
+    assert err_client.closed is True
+
+
 def test_user_profile_dashboard_preferences_validation(client, auth_headers):
     import json
 

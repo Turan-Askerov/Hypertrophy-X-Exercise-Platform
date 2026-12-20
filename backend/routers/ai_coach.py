@@ -175,6 +175,14 @@ def _map_upstream_error(status_code: int, body_text: str = "", model: str = "") 
                 "Lütfen AI_COACH_GEMINI_MODEL ayarını kontrol edin."
             ),
         )
+    if status_code == 402 or "prepayment" in err_message:
+        return HTTPException(
+            status_code=502,
+            detail=(
+                "Sunucu Gemini API bakiyesi tükendi veya ön ödeme gerekiyor (HTTP 402). "
+                "Lütfen AI Studio faturalandırmasını kontrol edin veya ayarlardan kendi API anahtarını ekle."
+            ),
+        )
     if status_code == 429 or "resource_exhausted" in err_status:
         return HTTPException(
             status_code=429,
