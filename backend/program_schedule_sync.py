@@ -365,16 +365,19 @@ def reconcile_week(
             changed = True
             continue
 
-        # Eş seans kartı yoksa, kaynak içerik ancak ileri boş bir dinlenmeye korunur.
-        rest_target = next(
-            (index for index in range(source_index + 1, WEEKDAY_COUNT)
-             if index not in actual_slots and index not in protected and is_rest_day(result[index])),
-            None,
-        )
+        # Eş seans kartı yoksa dinlenme gününü koru:
+        # - Gerçek antrenman bir dinlenme gününe girildiyse dinlenme içeriğini boş bir antrenman slotuna taşı.
+        # - Gerçek antrenman zaten bir antrenman gününe girildiyse mevcut dinlenme günlerini asla ezme.
         previous_content = _content(result[source_index])
         _replace_content(result, source_index, _actual_content(actual, fallback_focus=None))
-        if rest_target is not None and not is_rest_day(previous_content):
-            _replace_content(result, rest_target, previous_content)
+        if is_rest_day(previous_content):
+            non_rest_target = next(
+                (index for index in candidates
+                 if index not in actual_slots and index not in protected and not is_rest_day(result[index])),
+                None,
+            )
+            if non_rest_target is not None:
+                _replace_content(result, non_rest_target, previous_content)
         changed = True
 
     # Öncelik 2: Yalnız bitmiş günlerdeki gerçek kayıtsız planlı seanslar telafi edilir.
